@@ -1,0 +1,13 @@
+[tool.black]
+required-version = "26.10.1"
+line-length = 88
+target-version = ["py311"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "UP", "N"]
+# Black owns line length.
+ignore = ["E501"]

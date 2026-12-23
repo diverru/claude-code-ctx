@@ -1,0 +1,4 @@
+-r requirements.txt
+# Shared development tooling.
+black==26.10.1
+ruff==0.14.13

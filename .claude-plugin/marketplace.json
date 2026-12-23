@@ -1,0 +1,13 @@
+{
+  "name": "claude-code-ctx",
+  "owner": {
+    "name": "diverru"
+  },
+  "plugins": [
+    {
+      "name": "ctx",
+      "source": "./ctx",
+      "description": "Replaces the full-summary compaction with model-guided condensing of finished work and hiding of large tool outputs."
+    }
+  ]
+}
