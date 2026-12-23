@@ -124,6 +124,10 @@ function describeEdit(plan: Plan): string {
   return plan.droppedCutCount === 0 ? applied : `${applied}, dropped ${plan.droppedCutCount} cuts`
 }
 
+function describeStanding(plan: Plan): string {
+  return `condensed the history, Claude's own summary was not used: ${describeEdit(plan)}, saved ${plan.savedChars} chars`
+}
+
 function toFailure(error: unknown): PlanFailure {
   if (error instanceof PlanFailure) return error
 
@@ -291,7 +295,7 @@ export const register: Register = on => {
 
         return { skip: failure?.message ?? 'nothing was condensed or hidden' }
       }
-      $.ui.log(`${describeEdit(plan)}, saved ${plan.savedChars} chars`, logOptions)
+      $.ui.log(describeStanding(plan), logOptions)
       await record('stands')
 
       return { messages: plan.messages }
@@ -320,7 +324,7 @@ export const register: Register = on => {
 
       return result
     }
-    $.ui.log(`${describeEdit(plan)}, saved ${plan.savedChars} chars`, logOptions)
+    $.ui.log(describeStanding(plan), logOptions)
     await record('stands')
 
     return { messages: plan.messages }

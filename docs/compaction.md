@@ -100,6 +100,18 @@ their transcripts and debug logs.
   characters. Subtracting characters / 4 from the tokens gave about 598k, so the edited history went to core, whose summary
   replaced the notes; by the share of characters about 230-300k were left.
 
+## A day with 0.4.1 (2026-12-23, two accounts, Claude Code 2.1.354)
+
+- Eleven compactions stood in ten sessions (four by hand, three automatic, four by the agent) and none went to core's summary.
+  After a manual one the engine still prints `Compacted (ctrl+o to see full summary)`. A `session.compact` result has no field
+  for that text (2.1.341 types), so the mod's own log line says that core's summary was not used.
+- The first four with a request after them left 105k to 126k tokens. A fresh session of the same setup starts at about 80k
+  (system prompt, tools, instructions, skills), so most of what is left is not history.
+- The size check after an edit reads low: it estimated 46k and 19k where the first requests had 114k and 126k. It scales the
+  fixed prompt by the share of characters kept too. The estimates were at most 9% of the window, so the 80% limit was not reached.
+- One account got no idle compaction in any of ten pauses of over an hour with more than 200k tokens, from 2026-12-22 on. It
+  began before the mod was installed there and on 2.1.341; the other account, with the same settings, still got them. The cause is unknown.
+
 ## Open questions
 
 - Savings over a long real session and how often the model recalls a hidden output are not measured.

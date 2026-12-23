@@ -52,7 +52,8 @@ notes of its own and hides old large tool outputs.
   no characters; without either figure it is the edited messages' characters / 4. Up to 80% of the window the edited
   history is the result: core's summary only helps when there is no room to work. Above it core summarizes the edited
   history (`next` with the new messages).
-- One log line says the outcome (cut, hidden and saved, or the same and handed to core); on a
+- One log line says the outcome (cut, hidden and saved, or the same and handed to core). The line of an edited history
+  that stands also says that it was condensed and Claude's own summary was not used; on a
   `precompute` it goes to the debug log only.
 - A fork that gives no answer, a refused reply, `no-valid-cut`, `no-saving` and an error while planning log one line and hand the unchanged
   compaction to core. A reply with no cuts and nothing to hide, and a history with nothing to cut or hide, hand it to core
@@ -226,12 +227,21 @@ Two files per session in the plugin data folder, both numbers and closed names o
 
 ### `/ctx-stats [full] [days]`
 
-- Default 7 days, at most 180 local calendar days; named so because the built-in `/stats` exists. It reads the totals files
-  touched in the window, and the ledger only of a session that has no totals file. It never opens a transcript. The output
+- Default 7 days, at most 180 local calendar days; named so because the built-in `/stats` exists. It counts all sessions
+  of all accounts that share the install (they share the data folder), and its first line says so. It reads the totals
+  files touched in the window and, once each, the ledger files touched in it. It never opens a transcript. The output
   is display-only: it does not enter a model request. It keeps within 150 columns.
-- The short form is about a dozen lines: compactions (automatic, by hand for `manual`, unknown for rows without a
-  trigger), their average size before and after (over those with a request after them), what the requests since then cost three ways, forks that installed nothing, the times the cache went cold with the
-  most expensive cause, and what was left out. A compaction is no cold cache, so `messages_rewritten` alone is not counted there.
+- The short form, in this order:
+  - the sessions with a recorded request and what their requests cost;
+  - the compactions that stood, by who started them: `manual` by hand, `own` by the agent, a row without a trigger
+    unknown, any other automatic;
+  - from the ledgers' `compaction` events, precomputes aside: those handed to Claude's own summary (`isSummarized`) and
+    those that compacted nothing (`skip`, `core-skip`, `fallback:core-error`);
+  - the average size before and after and what carrying the history cost three ways, both over the compactions with a
+    request after them only; how many wait for one and how many have no cost recorded; the forks of edits that were not
+    used;
+  - the times the cache went cold with the most expensive cause, and what was left out. A compaction is no cold cache,
+    so `messages_rewritten` alone is not counted there.
 - The three costs of a compaction (`hooks/cost.ts`), for the same requests at the same times:
   - **with the mod**: the fork and each request's history part, as paid;
   - **Claude's own compaction**: a summary call (the size before, plus 3k input and 4.5k output), a first request that
@@ -242,7 +252,8 @@ Two files per session in the plugin data folder, both numbers and closed names o
   it really read is read, at most the 25k of a first request and the size, and only the rest is written. A larger read
   came from a cache that only the fork kept warm. What the history grew by since is the same
   in all three and is in none of them.
-- `full` shows a row per compaction that stood with the three costs, a total that leaves out what is `unknown`, the cache
+- `full` shows a row per compaction that stood with who started it (`auto`, `hand`, `agent`, `unknown`) and the three
+  costs (`-` while no request came after it), a total over the rows that are compared, the cache
   breaks by cause (cost = writing the tokens again instead of reading them) and the days. About 60 lines whatever the
   period: the latest 15 compactions, the latest 14 days with activity and the 8 most expensive causes (the rest as
   `other`); every total covers the whole period, and a line says how many earlier rows it holds.
