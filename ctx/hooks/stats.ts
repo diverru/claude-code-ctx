@@ -341,7 +341,7 @@ function buildCompactionSection(period: Period): string[] {
   const uninstalled = listUninstalledForks(period)
   const uninstalledLines = uninstalled.length === 0 ? [] : [`${describeUninstalledForks(uninstalled)}; not in the table.`]
   const otherLines = describeOtherOutcomes(period)
-  if (standing.length === 0) return ['Compactions: none.', ...otherLines, ...uninstalledLines]
+  if (standing.length === 0) return ['Compactions by the mod: none.', ...otherLines, ...uninstalledLines]
 
   const earlier = Math.max(0, standing.length - MAX_COMPACTION_ROWS)
   const { compared, waiting, unrecorded } = splitByCosts(standing)

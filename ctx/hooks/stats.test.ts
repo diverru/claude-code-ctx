@@ -58,7 +58,7 @@ function fill(on: any) {
   // Recorded before the totals: only its ledger. A session with totals takes no rows from its ledger.
   const old = { event: 'compaction', timestamp: ago(2), sessionId: 'dddddddd-4', transcriptPath: '/t/d.jsonl', trigger: 'auto', outcome: 'stands', isSummarized: false, offered: 1, hidden: 3, savedChars: 8000, fork: { input: 10, cacheRead: 1000, cacheWrite: 20, output: 30 } }
   // Neither installed nor forked: no row, as in the live accounting.
-  const empty = { ...old, outcome: 'no-candidates', isSummarized: true, fork: undefined }
+  const empty = { ...old, outcome: 'no-candidates', isSummarized: true, hidden: 0, savedChars: 0, fork: undefined }
   stand.put(ledgerFile('dddddddd-4'), `${JSON.stringify(old)}\n${JSON.stringify(empty)}\n{not json\n`)
   stand.put(ledgerFile('aaaaaaaa-1'), `${JSON.stringify({ ...old, sessionId: 'aaaaaaaa-1' })}\n`)
 
@@ -227,7 +227,7 @@ test('stats: what went to core is counted from the ledgers of the window, precom
   await startSession($, on)
 
   expect(await run($, '')).toBe([TITLE, '', 'Compactions by the mod: none', "Handed to Claude's own summary: 2, nothing compacted: 5", '', FOOTER].join('\n'))
-  expect(await run($, 'full')).toContain("Compactions: none.\nHanded to Claude's own summary: 2, nothing compacted: 5\n")
+  expect(await run($, 'full')).toContain("Compactions by the mod: none.\nHanded to Claude's own summary: 2, nothing compacted: 5\n")
 })
 
 test('stats: an amount under a cent is not zero', async ($, on) => {
