@@ -1,7 +1,7 @@
 import type { EngineInterface, On, PromptCacheMissCause } from 'claude-code'
 import { CLAUDE_HISTORY_TOKENS, type Costs, evaluateCompaction, getForkCost, getPrice, getRequestsCost, getRewriteCost } from './cost'
 import { getPluginDataDirectory } from './data'
-import { type LedgerEvent, listLedgerSessions, parseEvents, RETENTION_DAYS, TOTALS_DIRECTORY } from './ledger'
+import { type CompactionTrigger, type LedgerEvent, listLedgerSessions, parseEvents, RETENTION_DAYS, TOTALS_DIRECTORY } from './ledger'
 import { CHARS_PER_TOKEN } from './limits'
 import { addLedgerEvents, type CompactionTotals, createTotals, getDayKey, getWindowStart, parseTotals, type SessionTotals } from './totals'
 
@@ -10,7 +10,7 @@ const DEFAULT_DAYS = 7
 const MAX_COMPACTION_ROWS = 15
 const MAX_DAY_ROWS = 14
 const MAX_CAUSE_ROWS = 8
-export const STATS_DESCRIPTION = `Shows what the context mod's compactions cost against Claude's own and against none, in dollars, for the last days (default ${DEFAULT_DAYS}, at most ${RETENTION_DAYS}); "full" shows the tables.`
+export const STATS_DESCRIPTION = `Shows, over all sessions of all accounts on this install, what the context mod's compactions cost against Claude's own and against none, in dollars, for the last days (default ${DEFAULT_DAYS}, at most ${RETENTION_DAYS}); "full" shows the tables.`
 export const STATS_ARGUMENTS = '[full] [days]'
 const UNKNOWN = 'unknown'
 // A rewrite of history is what a compaction does, not a cache that went cold.
@@ -18,6 +18,12 @@ const REWRITE_CAUSE = 'messages_rewritten'
 const COMPACTION_COLUMNS = ['session', 'when', 'by', 'steps', 'notes', 'hidden', 'saved_tokens', 'before', 'after', 'requests', 'fork_new', 'fork_cached', 'with_mod', 'claude', 'none']
 const BREAK_COLUMNS = ['cause', 'count', 'tokens_rewritten', 'cost']
 const DAY_COLUMNS = ['day', 'requests', 'read', 'written', 'output', 'cost', 'breaks_share']
+// Who started a compaction, as the table names it and as the summary words it.
+const STARTER_WORDS = { auto: 'automatic', hand: 'by hand', agent: 'by the agent', [UNKNOWN]: UNKNOWN }
+const TRIGGER_STARTERS: Record<CompactionTrigger, keyof typeof STARTER_WORDS> = { auto: 'auto', manual: 'hand', own: 'agent', plugin: 'auto', precompute: 'auto' }
+// What the size after a compaction and its three costs show when no request came after it.
+const NO_REQUEST = '-'
+const NO_COSTS = [NO_REQUEST, NO_REQUEST, NO_REQUEST]
 const ASSUMPTIONS = [
   `Dollars at API prices. claude: Claude Code's own compaction as measured (${CLAUDE_HISTORY_TOKENS / 1000}k tokens after it);`,
   'none: the size before carried on. All three for the same requests at the same times.',
@@ -56,8 +62,11 @@ function parseArguments(args: string): Command | undefined {
   return days >= 1 && days <= RETENTION_DAYS ? { isFull, days } : undefined
 }
 
-// The totals files touched in the window; a session that has none (recorded before them) comes from its ledger.
-async function readSessions($: EngineInterface, sinceTime: number): Promise<{ sessions: SessionTotals[]; unreadable: number }> {
+type CompactionEvent = Extract<LedgerEvent, { event: 'compaction' }>
+
+// The totals files touched in the window and the compaction events of the ledgers touched in it. A session without a
+// totals file (recorded before them) comes from its ledger.
+async function readSessions($: EngineInterface, sinceTime: number): Promise<{ sessions: SessionTotals[]; events: CompactionEvent[]; unreadable: number }> {
   const directory = await getPluginDataDirectory($)
   const entries = (await $.fs.list(`${directory}/${TOTALS_DIRECTORY}`).catch(() => [])).filter(entry => entry.kind === 'file' && entry.name.endsWith('.json'))
   const sessions: SessionTotals[] = []
@@ -73,17 +82,19 @@ async function readSessions($: EngineInterface, sinceTime: number): Promise<{ se
   }
 
   const covered = new Set(entries.map(entry => entry.name.slice(0, -'.json'.length)))
+  const events: CompactionEvent[] = []
   for (const [name, paths] of await listLedgerSessions($, sinceTime)) {
-    if (covered.has(name)) continue
-    const events: LedgerEvent[] = []
+    const ledger: LedgerEvent[] = []
     // A file another session removes meanwhile is skipped.
-    for (const path of paths) events.push(...parseEvents(await $.fs.read(path).catch(() => '')))
-    const totals = createTotals(events[0]?.sessionId ?? name)
-    addLedgerEvents(totals, events)
+    for (const path of paths) ledger.push(...parseEvents(await $.fs.read(path).catch(() => '')))
+    for (const event of ledger) if (event.event === 'compaction') events.push(event)
+    if (covered.has(name)) continue
+    const totals = createTotals(ledger[0]?.sessionId ?? name)
+    addLedgerEvents(totals, ledger)
     sessions.push(totals)
   }
 
-  return { sessions, unreadable }
+  return { sessions, events, unreadable }
 }
 
 type Entry = { sessionId: string; row: CompactionTotals; value: ReturnType<typeof evaluateCompaction> }
@@ -91,7 +102,20 @@ type Entry = { sessionId: string; row: CompactionTotals; value: ReturnType<typeo
 type CauseSums = { count: number; tokens: number; cost?: number }
 type DaySums = { requests: number; read: number; written: number; output: number; cost?: number; breakCost?: number }
 // What the window holds, for either output.
-type Period = { compactions: Entry[]; causes: Map<string, CauseSums>; days: [string, DaySums][]; unpricedRequests: number; recalls: number; recallChars: number; unreadable: number }
+type Period = {
+  compactions: Entry[]
+  causes: Map<string, CauseSums>
+  days: [string, DaySums][]
+  // Sessions with a recorded request.
+  sessionCount: number
+  // Compactions that ended in Claude's own summary, and those that left the history as it was.
+  summarizedCount: number
+  uncompactedCount: number
+  unpricedRequests: number
+  recalls: number
+  recallChars: number
+  unreadable: number
+}
 
 const sumKnown = (values: (number | undefined)[]): number => values.reduce<number>((sum, value) => sum + (value ?? 0), 0)
 
@@ -103,6 +127,7 @@ function addKnown(...values: (number | undefined)[]): number | undefined {
 function addDays(period: Period, sessions: SessionTotals[], firstDay: string): void {
   const days = new Map<string, DaySums>()
   for (const session of sessions) {
+    let hasRequests = false
     for (const [key, day] of Object.entries(session.days)) {
       if (key < firstDay) continue
       period.recalls += day.recalls
@@ -115,6 +140,7 @@ function addDays(period: Period, sessions: SessionTotals[], firstDay: string): v
         period.causes.set(miss.cause, sums)
       }
       if (Object.keys(day.models).length === 0) continue
+      hasRequests = true
       const sums = days.get(key) ?? { requests: 0, read: 0, written: 0, output: 0 }
       for (const [model, totals] of Object.entries(day.models)) {
         sums.requests += totals.requests
@@ -127,6 +153,7 @@ function addDays(period: Period, sessions: SessionTotals[], firstDay: string): v
       sums.breakCost = addKnown(sums.breakCost, ...day.misses.map(miss => getRewriteCost(miss.model, miss)))
       days.set(key, sums)
     }
+    if (hasRequests) period.sessionCount += 1
   }
   period.days = [...days].sort(([first], [second]) => first.localeCompare(second))
 }
@@ -134,12 +161,16 @@ function addDays(period: Period, sessions: SessionTotals[], firstDay: string): v
 async function readPeriod($: EngineInterface, days: number): Promise<Period> {
   const start = getWindowStart(Date.now(), days)
   const firstDay = getDayKey(start)
-  const { sessions, unreadable } = await readSessions($, start)
+  const { sessions, events, unreadable } = await readSessions($, start)
   const compactions = sessions
     .flatMap(session => session.compactions.map(row => ({ sessionId: session.sessionId, row, value: evaluateCompaction(row) })))
     .filter(({ row }) => getDayKey(Date.parse(row.at)) >= firstDay)
     .sort((first, second) => Date.parse(first.row.at) - Date.parse(second.row.at))
-  const period: Period = { compactions, causes: new Map(), days: [], unpricedRequests: 0, recalls: 0, recallChars: 0, unreadable }
+  // A precompute installs nothing.
+  const installing = events.filter(event => event.trigger !== 'precompute' && getDayKey(Date.parse(event.timestamp)) >= firstDay)
+  const summarizedCount = installing.filter(event => event.isSummarized).length
+  const uncompactedCount = installing.filter(event => !event.isSummarized && event.outcome !== 'stands').length
+  const period: Period = { compactions, causes: new Map(), days: [], sessionCount: 0, summarizedCount, uncompactedCount, unpricedRequests: 0, recalls: 0, recallChars: 0, unreadable }
   addDays(period, sessions, firstDay)
 
   return period
@@ -164,9 +195,12 @@ function describeCause(cause: string): string {
     .join(' + ')
 }
 
+// Request tracking saw the compaction and no request after it: there is nothing to compare, whatever the price.
+const isWaiting = ({ later, first }: CompactionTotals): boolean => later !== undefined && first === undefined
+
 // What could not be read or priced, for either output.
 function buildLeftOut(period: Period): string[] {
-  const compactions = period.compactions.filter(({ value }) => value.isUnpriced).length
+  const compactions = period.compactions.filter(({ row, value }) => value.isUnpriced && !isWaiting(row)).length
   const parts = [...(period.unpricedRequests > 0 ? [formatCount(period.unpricedRequests, 'request')] : []), ...(compactions > 0 ? [formatCount(compactions, 'compaction')] : [])]
 
   return [
@@ -175,7 +209,8 @@ function buildLeftOut(period: Period): string[] {
   ]
 }
 
-const isByHand = (row: CompactionTotals): boolean => row.trigger === 'manual'
+// A row an earlier version saved may not say what started it.
+const getStarter = ({ trigger }: CompactionTotals) => (trigger === undefined ? UNKNOWN : TRIGGER_STARTERS[trigger])
 const getMean = (values: number[]): number => sumKnown(values) / values.length
 const formatSize = (tokens: number): string => `${Math.round(tokens / 1000)}k`
 const sumCosts = (values: Costs[]): Costs => ({ mod: sumKnown(values.map(costs => costs.mod)), claude: sumKnown(values.map(costs => costs.claude)), none: sumKnown(values.map(costs => costs.none)) })
@@ -189,50 +224,75 @@ function describeUninstalledForks(entries: Entry[]): string {
   return `Forks that installed nothing: ${entries.length}${costs.length === 0 ? '' : `, ${formatMoney(sumKnown(costs))}${partly}`}`
 }
 
-// Rows of an earlier version do not say what started them.
-function describeTriggers(standing: Entry[]): string {
-  const known = standing.filter(({ row }) => row.trigger !== undefined)
-  if (known.length === 0) return standing.length === 0 ? 'none' : String(standing.length)
+function describeStarters(standing: Entry[]): string {
+  if (standing.length === 0) return 'none'
+  const starters = standing.map(({ row }) => getStarter(row))
+  const parts = Object.entries(STARTER_WORDS).flatMap(([starter, words]) => {
+    const count = starters.filter(one => one === starter).length
 
-  const byHand = known.filter(({ row }) => isByHand(row)).length
-  const unknown = standing.length - known.length
+    return count === 0 ? [] : [`${count} ${words}`]
+  })
 
-  return `${known.length - byHand} automatic, ${byHand} by hand${unknown > 0 ? `, ${unknown} unknown` : ''}`
+  return `${standing.length} (${parts.join(', ')})`
 }
 
-function buildCompactionSummary(period: Period): string[] {
+function describeOtherOutcomes({ summarizedCount, uncompactedCount }: Period): string[] {
+  const parts = [...(summarizedCount > 0 ? [`handed to Claude's own summary: ${summarizedCount}`] : []), ...(uncompactedCount > 0 ? [`nothing compacted: ${uncompactedCount}`] : [])]
+  const line = parts.join(', ')
+
+  return line === '' ? [] : [line[0]!.toUpperCase() + line.slice(1)]
+}
+
+// The standing compactions by what their costs allow: a request after one shows what it left, and only then is it compared.
+function splitByCosts(standing: Entry[]) {
+  const settled = standing.filter(({ row }) => !isWaiting(row))
+
+  return {
+    compared: settled.filter(({ value }) => value.costs !== undefined),
+    waiting: standing.filter(({ row }) => isWaiting(row)),
+    unrecorded: settled.filter(({ value }) => value.costs === undefined && !value.isUnpriced),
+  }
+}
+
+// Two blocks: what was compacted, and what carrying the history cost since.
+function buildCompactionSummary(period: Period): string[][] {
   const standing = period.compactions.filter(({ row }) => row.isStanding)
-  const uninstalled = listUninstalledForks(period)
-  const lines: string[] = []
+  const { compared, waiting, unrecorded } = splitByCosts(standing)
+  const counts = [`Compactions by the mod: ${describeStarters(standing)}`, ...describeOtherOutcomes(period)]
+  const carried: string[] = []
 
-  lines.push(`Compactions: ${describeTriggers(standing)}`)
-
-  const priced = standing.flatMap(({ row, value }) => (value.costs === undefined ? [] : [{ row, costs: value.costs }]))
-  if (priced.length > 0) {
-    // Sizes only where both were measured: a request after it says what the compaction left.
-    const measured = priced.flatMap(({ row }) => (row.first === undefined ? [] : [{ before: row.sizeBefore!, after: row.first.size }]))
-    if (measured.length > 0) {
-      const before = getMean(measured.map(sizes => sizes.before))
-      const after = getMean(measured.map(sizes => sizes.after))
-      lines.push(`Average size: ${formatSize(before)} -> ${formatSize(after)} tokens (Claude's own ends at about ${formatSize(CLAUDE_HISTORY_TOKENS)})`)
-    }
-    const costs = sumCosts(priced.map(entry => entry.costs))
-    lines.push(
-      `Cost since then: ${formatMoney(costs.mod)} with the mod`,
+  if (compared.length > 0) {
+    const before = getMean(compared.map(({ row }) => row.sizeBefore!))
+    const after = getMean(compared.map(({ row }) => row.first!.size))
+    counts.push(`Average size: ${formatSize(before)} -> ${formatSize(after)} tokens (Claude's own ends at about ${formatSize(CLAUDE_HISTORY_TOKENS)})`)
+    const costs = sumCosts(compared.map(({ value }) => value.costs!))
+    carried.push(
+      `Condensing and carrying the history of ${compared.length} of them, up to the next compaction:`,
+      `  ${formatMoney(costs.mod)} with the mod`,
       `  about ${formatMoney(costs.claude)} with Claude's own compaction, about ${formatMoney(costs.none)} with none`,
     )
   }
-
-  const unrecorded = standing.filter(({ value }) => value.costs === undefined && !value.isUnpriced)
+  if (waiting.length > 0) {
+    const subject = waiting.length === 1 ? '1 has no request after it and is' : `${waiting.length} have no request after them and are`
+    carried.push(`${subject} not compared`)
+  }
   if (unrecorded.length > 0) {
     const isOne = unrecorded.length === 1
     const isOlder = unrecorded.every(({ row }) => row.later === undefined)
     const noun = isOlder ? (isOne ? 'older one has' : 'older ones have') : isOne ? 'compaction has' : 'compactions have'
-    lines.push(`${unrecorded.length} ${noun} no cost recorded`)
+    carried.push(`${unrecorded.length} ${noun} no cost recorded`)
   }
-  if (uninstalled.length > 0) lines.push(describeUninstalledForks(uninstalled))
+  const uninstalled = listUninstalledForks(period)
+  if (uninstalled.length > 0) carried.push(describeUninstalledForks(uninstalled))
 
-  return lines
+  return [counts, carried]
+}
+
+function buildSessionSummary(period: Period): string[] {
+  if (period.sessionCount === 0) return []
+  const cost = addKnown(...period.days.map(([, day]) => day.cost))
+
+  return [`All main conversations: ${formatCount(period.sessionCount, 'session')}${cost === undefined ? '' : `, ${formatMoney(cost)}`}`]
 }
 
 function buildColdSummary(period: Period): string[] {
@@ -247,11 +307,13 @@ function buildColdSummary(period: Period): string[] {
   return [`Cache went cold ${formatCount(count, 'time')}${cost === undefined ? '' : `, cost ${formatMoney(cost)}`}, ${mostly}`]
 }
 
-function buildSummary(period: Period, days: number): string {
-  const details = `Dollars at API prices. Details: /ctx-stats full${days === DEFAULT_DAYS ? '' : ` ${days}`}`
-  const blocks = [buildCompactionSummary(period), [...buildColdSummary(period), ...buildLeftOut(period), details]]
+const buildTitle = (days: number): string => `Context mod: all sessions of all accounts on this install, last ${formatCount(days, 'day')}`
 
-  return [`Context mod, last ${formatCount(days, 'day')}`, ...blocks.filter(block => block.length > 0).map(block => block.join('\n'))].join('\n\n')
+function buildSummary(period: Period, days: number): string {
+  const details = `Dollars at API prices, not a subscription bill. Details: /ctx-stats full${days === DEFAULT_DAYS ? '' : ` ${days}`}`
+  const blocks = [buildSessionSummary(period), ...buildCompactionSummary(period), [...buildColdSummary(period), ...buildLeftOut(period), details]]
+
+  return [buildTitle(days), ...blocks.filter(block => block.length > 0).map(block => block.join('\n'))].join('\n\n')
 }
 
 function formatTable(columns: string[], rows: string[][]): string {
@@ -278,26 +340,28 @@ function buildCompactionSection(period: Period): string[] {
   const standing = period.compactions.filter(({ row }) => row.isStanding)
   const uninstalled = listUninstalledForks(period)
   const uninstalledLines = uninstalled.length === 0 ? [] : [`${describeUninstalledForks(uninstalled)}; not in the table.`]
-  if (standing.length === 0) return ['Compactions: none.', ...uninstalledLines]
+  const otherLines = describeOtherOutcomes(period)
+  if (standing.length === 0) return ['Compactions by the mod: none.', ...otherLines, ...uninstalledLines]
 
   const earlier = Math.max(0, standing.length - MAX_COMPACTION_ROWS)
+  const { compared, waiting, unrecorded } = splitByCosts(standing)
   const rows = standing.slice(earlier).map(({ sessionId, row, value }) => [
     sessionId.slice(0, 8),
     formatTime(row.at),
-    row.trigger === undefined ? UNKNOWN : isByHand(row) ? 'hand' : 'auto',
+    getStarter(row),
     formatNumber(row.cutSteps),
     formatNumber(row.cuts),
     String(row.hidden),
     formatNumber(row.savedChars / CHARS_PER_TOKEN),
     formatNumber(row.sizeBefore),
-    formatNumber(row.first?.size),
+    isWaiting(row) ? NO_REQUEST : formatNumber(row.first?.size),
     countRequests(row),
     String(getForkNew(row)),
     String(row.fork?.cacheRead ?? 0),
-    ...formatCosts(value.costs),
+    ...(isWaiting(row) ? NO_COSTS : formatCosts(value.costs)),
   ])
 
-  const priced = standing.flatMap(({ value }) => value.costs ?? [])
+  const comparedCosts = compared.length === 0 ? undefined : sumCosts(compared.map(({ value }) => value.costs!))
   rows.push([
     'total',
     `${standing.length} stood`,
@@ -311,14 +375,16 @@ function buildCompactionSection(period: Period): string[] {
     '',
     String(sumKnown(standing.map(({ row }) => getForkNew(row)))),
     String(sumKnown(standing.map(({ row }) => row.fork?.cacheRead))),
-    ...formatCosts(priced.length === 0 ? undefined : sumCosts(priced)),
+    ...(comparedCosts === undefined && waiting.length > 0 ? NO_COSTS : formatCosts(comparedCosts)),
   ])
 
   return [
     'Compactions (cost: the fork or summary call, then the history in each request up to the next compaction)',
     formatTable(COMPACTION_COLUMNS, rows),
     ...(earlier > 0 ? [`${earlier} earlier ones are in the total.`] : []),
-    ...(priced.length < standing.length ? ['unknown = not recorded or no price; the total leaves it out.'] : []),
+    ...(waiting.length > 0 ? [`${NO_REQUEST} = no request after it; the total leaves it out.`] : []),
+    ...(unrecorded.length > 0 || rows.some(row => row.includes(UNKNOWN)) ? ['unknown = not recorded or no price; the total leaves it out.'] : []),
+    ...otherLines,
     ...uninstalledLines,
   ]
 }
@@ -362,12 +428,12 @@ function buildDaySection(period: Period): string[] {
   const earlier = Math.max(0, period.days.length - MAX_DAY_ROWS)
   const rows = [...period.days.slice(earlier).map(([key, day]) => formatDay(key, day)), formatDay('total', total)]
 
-  return ['Per day (main conversation)', formatTable(DAY_COLUMNS, rows), ...(earlier > 0 ? [`${earlier} earlier days are in the total.`] : [])]
+  return ['Per day (all main conversations, cost at API prices)', formatTable(DAY_COLUMNS, rows), ...(earlier > 0 ? [`${earlier} earlier days are in the total.`] : [])]
 }
 
 function buildTables(period: Period, days: number): string {
   return [
-    `Context mod, last ${formatCount(days, 'day')}`,
+    buildTitle(days),
     '',
     ...buildCompactionSection(period),
     `Recalls: ${period.recalls} (${period.recallChars} characters returned).`,
@@ -383,7 +449,7 @@ function buildTables(period: Period, days: number): string {
 
 async function buildStatsText($: EngineInterface, { isFull, days }: Command): Promise<string> {
   const period = await readPeriod($, days)
-  if (period.compactions.length === 0 && period.days.length === 0 && period.unreadable === 0) {
+  if (period.compactions.length === 0 && period.days.length === 0 && period.unreadable === 0 && period.summarizedCount === 0 && period.uncompactedCount === 0) {
     return `Context mod: no data for the last ${formatCount(days, 'day')}, counting starts now.`
   }
 
