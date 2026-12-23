@@ -113,6 +113,7 @@ function toLedgerRow(event: Compaction): CompactionTotals {
     isClosed: true,
     hidden: event.hidden,
     savedChars: event.savedChars,
+    trigger: event.trigger,
     cutSteps: event.cutSteps,
     cuts: event.cuts,
     fork: event.fork,

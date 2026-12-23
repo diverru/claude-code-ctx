@@ -55,10 +55,10 @@ function fill(on: any) {
   })
   putTotals(stand, 'bbbbbbbb-2', { days: { [dayOf(10)]: day({ misses: [miss('messages_rewritten', 0, { count: 2, write5m: 1000 })] }) } }, NOW - 10 * DAY)
   putTotals(stand, 'cccccccc-3', { days: { [dayOf(40)]: day() } }, NOW - 40 * DAY)
-  // Recorded before the totals: only its ledger. A session with totals is never read from its ledger.
+  // Recorded before the totals: only its ledger. A session with totals takes no rows from its ledger.
   const old = { event: 'compaction', timestamp: ago(2), sessionId: 'dddddddd-4', transcriptPath: '/t/d.jsonl', trigger: 'auto', outcome: 'stands', isSummarized: false, offered: 1, hidden: 3, savedChars: 8000, fork: { input: 10, cacheRead: 1000, cacheWrite: 20, output: 30 } }
   // Neither installed nor forked: no row, as in the live accounting.
-  const empty = { ...old, outcome: 'no-candidates', fork: undefined }
+  const empty = { ...old, outcome: 'no-candidates', isSummarized: true, fork: undefined }
   stand.put(ledgerFile('dddddddd-4'), `${JSON.stringify(old)}\n${JSON.stringify(empty)}\n{not json\n`)
   stand.put(ledgerFile('aaaaaaaa-1'), `${JSON.stringify({ ...old, sessionId: 'aaaaaaaa-1' })}\n`)
 
@@ -88,21 +88,22 @@ test('stats: the summary sets the cost with the mod beside Claude\'s own compact
       '',
       'All main conversations: 1 session, $1.40',
       '',
-      'Compactions by the mod: 3 (1 automatic, 1 by hand, 1 unknown)',
+      'Compactions by the mod: 3 (2 automatic, 1 by hand)',
+      "Handed to Claude's own summary: 1",
       "Average size: 300k -> 210k tokens (Claude's own ends at about 95k)",
       '',
-      'Carrying the history after 2 of them, up to the next compaction:',
+      'Condensing and carrying the history of 2 of them, up to the next compaction:',
       '  $5.57 with the mod',
       "  about $2.63 with Claude's own compaction, about $3.84 with none",
       '1 older one has no cost recorded',
-      'Edits that were asked for but not used: $0.10',
+      'Forks that installed nothing: 1, $0.10',
       '',
       'Cache went cold 1 time, cost $0.62, mostly after a pause over an hour',
       FOOTER,
     ].join('\n'),
   )
   // Once each, also for a session with totals: its ledger says what was handed to core.
-  expect(stand.reads.filter(path => path === ledgerFile('aaaaaaaa-1') || path === ledgerFile('dddddddd-4'))).toHaveLength(2)
+  for (const path of [ledgerFile('aaaaaaaa-1'), ledgerFile('dddddddd-4')]) expect(stand.reads.filter(read => read === path)).toHaveLength(1)
   expect(stand.reads.filter(path => path.startsWith('/t/'))).toEqual([])
 })
 
@@ -123,13 +124,15 @@ test('stats: rows of an earlier version have no trigger and no dollars', async (
   putTotals(stand, 'bbbbbbbb-2', { compactions: [legacy(1), legacy(2), oldFork] })
   await startSession($, on)
 
-  expect(await run($, '')).toBe([TITLE, '', 'Compactions by the mod: 2 (2 unknown)', '', '2 older ones have no cost recorded', '', FOOTER].join('\n'))
+  expect(await run($, '')).toBe(
+    [TITLE, '', 'Compactions by the mod: 2 (2 unknown)', '', '2 older ones have no cost recorded', 'Forks that installed nothing: 1', '', FOOTER].join('\n'),
+  )
   expect(cells(await run($, 'full'), 'total ')?.slice(-3)).toEqual(['unknown', 'unknown', 'unknown'])
 })
 
 test('stats: compactions of this version without a cost are not called older', async ($, on) => {
   const stand = engine(on)
-  putTotals(stand, 'aaaaaaaa-1', { compactions: [compaction(1, { sizeBefore: undefined, first: undefined, later: {} })] })
+  putTotals(stand, 'aaaaaaaa-1', { compactions: [compaction(1, { sizeBefore: undefined })] })
   await startSession($, on)
 
   expect(await run($, '')).toContain('1 compaction has no cost recorded')
@@ -145,15 +148,15 @@ test('stats: a compaction with no request after it stays out of the sizes and th
 
   expect(text).toContain('Compactions by the mod: 2 (1 automatic, 1 by the agent)')
   expect(text).toContain('Average size: 300k -> 210k tokens')
-  expect(text).toContain('Carrying the history after 1 of them, up to the next compaction:\n  $3.90 with the mod')
-  expect(text).toContain('1 has no request after it yet and is not compared')
+  expect(text).toContain('Condensing and carrying the history of 1 of them, up to the next compaction:\n  $3.90 with the mod')
+  expect(text).toContain('1 has no request after it and is not compared')
 
   const full = await run($, 'full')
   const rows = full.split('\n').filter(line => line.startsWith('aaaaaaaa')).map(line => line.trim().split(/\s{2,}/))
 
-  expect(rows.map(row => [row[2], ...row.slice(-3)])).toEqual([['auto', '$3.90', '$1.85', '$3.60'], ['agent', '-', '-', '-']])
+  expect(rows.map(row => [row[2], row[8], ...row.slice(-3)])).toEqual([['auto', '210000', '$3.90', '$1.85', '$3.60'], ['agent', '-', '-', '-', '-']])
   expect(cells(full, 'total ')?.slice(-3)).toEqual(['$3.90', '$1.85', '$3.60'])
-  expect(full).toContain('- = no request after it yet; the total leaves it out.')
+  expect(full).toContain('- = no request after it; the total leaves it out.')
   expect(full).not.toContain('unknown = ')
 })
 
@@ -163,7 +166,42 @@ test('stats: with nothing to compare there is no cost block', async ($, on) => {
   putTotals(stand, 'aaaaaaaa-1', { compactions: [waiting, waiting] })
   await startSession($, on)
 
-  expect(await run($, '')).toBe([TITLE, '', 'Compactions by the mod: 2 (2 automatic)', '', '2 have no request after them yet and are not compared', '', FOOTER].join('\n'))
+  expect(await run($, '')).toBe([TITLE, '', 'Compactions by the mod: 2 (2 automatic)', '', '2 have no request after them and are not compared', '', FOOTER].join('\n'))
+  const full = await run($, 'full')
+  expect(cells(full, 'total ')?.slice(-3)).toEqual(['-', '-', '-'])
+  expect(full).toContain('- = no request after it; the total leaves it out.')
+  expect(full).not.toContain('unknown = ')
+})
+
+test('stats: a compaction with no request after it only waits, also when its model has no price', async ($, on) => {
+  const stand = engine(on)
+  putTotals(stand, 'aaaaaaaa-1', { compactions: [compaction(1, { forkModel: 'claude-haiku-5-5', first: undefined, later: {} })] })
+  await startSession($, on)
+
+  expect(await run($, '')).toBe([TITLE, '', 'Compactions by the mod: 1 (1 automatic)', '', '1 has no request after it and is not compared', '', FOOTER].join('\n'))
+  const full = await run($, 'full')
+  expect(cells(full, 'aaaaaaaa')?.slice(-3)).toEqual(['-', '-', '-'])
+  expect(full).not.toContain('No price for the model')
+})
+
+test('stats: a fork without a cost is counted apart from the known one', async ($, on) => {
+  const stand = engine(on)
+  const unused = compaction(1, { isStanding: false, first: undefined, later: {} })
+  const older = { ...legacy(1), isStanding: false, fork: unused.fork }
+  putTotals(stand, 'aaaaaaaa-1', { compactions: [unused, older] })
+  await startSession($, on)
+
+  expect(await run($, '')).toContain('Forks that installed nothing: 2, $0.10 for 1 of them')
+})
+
+test('stats: a session that has only its ledger says who started its compaction', async ($, on) => {
+  const stand = engine(on)
+  const event = { event: 'compaction', timestamp: ago(1), sessionId: 'dddddddd-4', trigger: 'own', outcome: 'stands', isSummarized: false, hidden: 1, savedChars: 4000 }
+  stand.put(ledgerFile('dddddddd-4'), JSON.stringify(event))
+  await startSession($, on)
+
+  expect(await run($, '')).toContain('Compactions by the mod: 1 (1 by the agent)')
+  expect(cells(await run($, 'full'), 'dddddddd')?.[2]).toBe('agent')
 })
 
 test('stats: what went to core is counted from the ledgers of the window, precomputes aside', async ($, on) => {
@@ -173,13 +211,23 @@ test('stats: what went to core is counted from the ledgers of the window, precom
     JSON.stringify({ event: 'compaction', timestamp: ago(days), sessionId: 'aaaaaaaa-1', trigger: 'auto', outcome, isSummarized: false, ...extra })
   const summarized = { isSummarized: true }
   stand.put(ledgerFile('aaaaaaaa-1'), [event(1, 'core', summarized), event(1, 'skip'), event(1, 'core-skip'), event(1, 'fallback:core-error')].join('\n'))
+  const own = { trigger: 'own' }
   stand.put(
     ledgerFile('aaaaaaaa-1.2'),
-    [event(1, 'no-candidates', summarized), event(1, 'skip', { trigger: 'precompute' }), event(10, 'core', summarized), event(10, 'skip')].join('\n'),
+    [
+      event(1, 'no-candidates', summarized),
+      event(1, 'kept-all', own),
+      event(1, 'fallback:no-saving', own),
+      event(1, 'stands', own),
+      event(1, 'skip', { trigger: 'precompute' }),
+      event(10, 'core', summarized),
+      event(10, 'skip'),
+    ].join('\n'),
   )
   await startSession($, on)
 
-  expect(await run($, '')).toBe([TITLE, '', 'Compactions by the mod: none', "Handed to Claude's own summary: 2, nothing compacted: 3", '', FOOTER].join('\n'))
+  expect(await run($, '')).toBe([TITLE, '', 'Compactions by the mod: none', "Handed to Claude's own summary: 2, nothing compacted: 5", '', FOOTER].join('\n'))
+  expect(await run($, 'full')).toContain("Compactions: none.\nHanded to Claude's own summary: 2, nothing compacted: 5\n")
 })
 
 test('stats: an amount under a cent is not zero', async ($, on) => {
@@ -227,7 +275,9 @@ test('stats: the full tables show each compaction, the breaks and the days in do
     ['auto', '5', '2', '1', '100000', '300000', '210000', '21', '6000', '100000', '$3.90', '$1.85', '$3.60'],
     ['hand', '5', '2', '1', '100000', '300000', '210000', '4', '6000', '100000', '$1.66', '$0.78', '$0.24'],
   ])
-  expect(cells(text, 'dddddddd')?.slice(2)).toEqual(['unknown', 'unknown', 'unknown', '3', '2000', 'unknown', 'unknown', 'unknown', '60', '1000', 'unknown', 'unknown', 'unknown'])
+  expect(cells(text, 'dddddddd')?.slice(2)).toEqual(['auto', 'unknown', 'unknown', '3', '2000', 'unknown', 'unknown', 'unknown', '60', '1000', 'unknown', 'unknown', 'unknown'])
+  expect(text).toContain('unknown = not recorded or no price; the total leaves it out.')
+  expect(text).toContain("Handed to Claude's own summary: 1")
   expect(lines[0]).toBe('Context mod: all sessions of all accounts on this install, last 30 days')
   expect(text).toContain('Per day (all main conversations, cost at API prices)')
   expect(cells(text, 'total ')).toEqual(['total', '3 stood', '10', '4', '5', '202000', '12060', '201000', '$5.57', '$2.63', '$3.84'])

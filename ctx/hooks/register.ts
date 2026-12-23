@@ -124,10 +124,6 @@ function describeEdit(plan: Plan): string {
   return plan.droppedCutCount === 0 ? applied : `${applied}, dropped ${plan.droppedCutCount} cuts`
 }
 
-function describeStanding(plan: Plan): string {
-  return `condensed the history, Claude's own summary was not used: ${describeEdit(plan)}, saved ${plan.savedChars} chars`
-}
-
 function toFailure(error: unknown): PlanFailure {
   if (error instanceof PlanFailure) return error
 
@@ -289,16 +285,10 @@ export const register: Register = on => {
     }
 
     // The own request edits and never summarizes: no `next`, and a skip when nothing changed.
-    if (isOwnRequest) {
-      if (plan === undefined) {
-        await record(getEmptyOutcome(trace, failure, true))
+    if (isOwnRequest && plan === undefined) {
+      await record(getEmptyOutcome(trace, failure, true))
 
-        return { skip: failure?.message ?? 'nothing was condensed or hidden' }
-      }
-      $.ui.log(describeStanding(plan), logOptions)
-      await record('stands')
-
-      return { messages: plan.messages }
+      return { skip: failure?.message ?? 'nothing was condensed or hidden' }
     }
 
     // A resumed session has nothing to fork until its first request: a manual /compact waits for one instead of a full summary.
@@ -324,7 +314,7 @@ export const register: Register = on => {
 
       return result
     }
-    $.ui.log(describeStanding(plan), logOptions)
+    $.ui.log(`condensed the history, Claude's own summary was not used: ${describeEdit(plan)}, saved ${plan.savedChars} chars`, logOptions)
     await record('stands')
 
     return { messages: plan.messages }
