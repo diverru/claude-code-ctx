@@ -1,3 +1,4 @@
+import shlex
 import shutil
 import unittest
 from unittest import mock
@@ -112,7 +113,8 @@ class TestUnmanagedInstall(ManagedCase):
                         "still active" in errors, layout.drop_in_file.exists()
                     )
                     self.assertIn("State reached:", errors)
-                    self.assertIn("--unmanaged a=", errors)
+                    command = shlex.join(["--unmanaged", *self.account_directories])
+                    self.assertIn(command, errors)
                     self.assertEqual(self.world.read_data(), data)
                     self.assertEqual(
                         self.world.layout.manifest_file.read_text(), manifest

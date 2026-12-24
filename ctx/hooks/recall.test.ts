@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { ACCOUNT_DIRECTORY, DATA_DIRECTORY, engine, LEDGER_DIRECTORY, LEDGER_PATH, SESSION_ID, startSession } from './test-support'
+import { DATA_DIRECTORY, engine, LEDGER_DIRECTORY, LEDGER_PATH, SESSION_ID, startSession } from './test-support'
 
 const TOOL = 'mcp__ctx__recall'
 const ORIGINAL = Array.from({ length: 1000 }, (_item, index) => `line ${index + 1}${index % 100 === 49 ? ' ERROR' : ''}`).join('\n')
@@ -251,9 +251,9 @@ test('recall: a session without a transcript file is an error result', async ($,
   expect((await recall($, { id: 'big1' })).deny).toContain('no transcript')
 })
 
-test('recall: a stub of the other profile and its context line are skipped too', async ($, on) => {
-  const otherStub = '[Trimmed output from Bash "x", 9 chars. read_saved key=big1 restores it.]'
-  serve(on, [row('big1', otherStub), row('big1', 'first\nsecond\n[ctx 95k/200k]')].join('\n'))
+test('recall: a stub of an earlier format and its context line are skipped too', async ($, on) => {
+  const earlierStub = '[Trimmed output from Bash "x", 9 chars. read_saved key=big1 restores it.]'
+  serve(on, [row('big1', earlierStub), row('big1', 'first\nsecond\n[ctx 95k/200k]')].join('\n'))
   const out = await recall($, { id: 'big1' })
 
   expect(out.result).toBe('1: first\n2: second\n[lines 1-2 of 2. End of output.]')
@@ -403,9 +403,6 @@ test('session start: a ledger folder that cannot be listed or a file that cannot
 
   expect(specs).toHaveLength(2)
 })
-
-// The profile is set at session start and stays for the rest of the file: these tests go last.
-const mapAccount = (stand: ReturnType<typeof engine>, content: string) => stand.put(`${DATA_DIRECTORY}/accounts.json`, content)
 
 // A recalled cut: the transcript rows of the steps a note condensed, as text.
 type TranscriptBlock = Record<string, unknown>
@@ -603,116 +600,26 @@ test('recall: a cut whose last call has no result in the transcript is not found
   expect((await recall($, { id: 'toolu_9..toolu_3' })).deny).toContain('the work behind note toolu_9..toolu_3')
 })
 
-test('profile: an account mapped to a registers the recall and hide tools', async ($, on) => {
+test('recall: a result in a cut of an earlier format session reads without its context line', async ($, on) => {
+  serve(on, [ran('u1', 'toolu_1', { command: 'one' }), answered('u2', 'toolu_1', 'first\n[ctx 95k/200k]')].join('\n'))
+  const out = await recall($, { id: 'toolu_1..toolu_1' })
+
+  expect(out.result).toBe(`${numbered(['[call Bash]', 'command: one', '[result of Bash]', 'first'])}\n[lines 1-4 of 4. End of output.]`)
+})
+
+test('session start: registers the recall and hide tools and the stats command', async ($, on) => {
   const stand = serve(on, TRANSCRIPT)
-  mapAccount(stand, JSON.stringify({ [ACCOUNT_DIRECTORY]: 'a' }))
   const { specs, commands } = await startSession($, on)
 
   expect(specs.map(spec => spec.name)).toEqual(['recall', 'hide'])
   expect(specs[0].isDeferred).toBe(false)
   expect(specs[0].isReadOnly).toBe(true)
   expect(specs[0].inputSchema.required).toEqual(['id'])
+  expect(Object.keys(specs[0].inputSchema.properties)).toEqual(['id', 'pattern', 'offset', 'limit', 'char_offset'])
   expect(specs[1].isDeferred).toBe(false)
   expect(specs[1].isReadOnly).toBeUndefined()
   expect(Object.keys(specs[1].inputSchema.properties)).toEqual(['keep'])
   expect(specs[1].description).toContain('until the session is idle')
   expect(commands.map(command => command.name)).toEqual(['ctx-stats'])
-})
-
-for (const [name, setup] of [
-  ['an account that is not listed', (stand: ReturnType<typeof engine>) => mapAccount(stand, JSON.stringify({ '/accounts/other': 'b' }))],
-  ['a listed account with an unknown profile', (stand: ReturnType<typeof engine>) => mapAccount(stand, JSON.stringify({ [ACCOUNT_DIRECTORY]: 'c' }))],
-  ['a broken accounts file', (stand: ReturnType<typeof engine>) => mapAccount(stand, '{not json')],
-  ['an accounts file that is not an object', (stand: ReturnType<typeof engine>) => mapAccount(stand, '["a"]')],
-  ['no accounts file', () => {}],
-  ['no account key at all', (stand: ReturnType<typeof engine>) => (stand.env = {})],
-] as const) {
-  test(`profile: ${name} gets profile a and one debug line`, async ($, on) => {
-    const stand = serve(on, TRANSCRIPT)
-    setup(stand)
-    const { specs } = await startSession($, on)
-    const logs = stand.logs
-
-    expect(specs.map(spec => spec.name)).toEqual(['recall', 'hide'])
-    expect(logs).toHaveLength(1)
-    expect(logs[0]!.to).toBe('debug')
-    expect(logs[0]!.text).toContain('profile a')
-  })
-}
-
-test('profile: the account key is the config dir; without CLAUDE_CONFIG_DIR it is the default dir under HOME', async ($, on) => {
-  const stand = serve(on, TRANSCRIPT)
-  stand.env = { HOME: '/home/u' }
-  mapAccount(stand, JSON.stringify({ '/home/u/.claude/': 'b' }))
-  const { specs } = await startSession($, on)
-
-  expect(specs.map(spec => spec.name)).toEqual(['read_saved', 'trim'])
-})
-
-test('profile: an account mapped to b registers the read_saved and trim tools', async ($, on) => {
-  const stand = serve(on, TRANSCRIPT)
-  mapAccount(stand, JSON.stringify({ [`${ACCOUNT_DIRECTORY}/`]: 'b' }))
-  const { specs } = await startSession($, on)
-
-  expect(specs.map(spec => spec.name)).toEqual(['read_saved', 'trim'])
-  expect(specs[0].inputSchema.required).toEqual(['key'])
-  expect(specs[0].isReadOnly).toBe(true)
-  expect(Object.keys(specs[0].inputSchema.properties)).toEqual(['key', 'match', 'from', 'count', 'start_char'])
-  expect(Object.keys(specs[1].inputSchema.properties)).toEqual(['retain'])
-})
-
-const startAsB = async ($: any, on: any, stand: ReturnType<typeof engine>) => {
-  mapAccount(stand, JSON.stringify({ [ACCOUNT_DIRECTORY]: 'b' }))
-
-  return startSession($, on)
-}
-
-test('profile b: recall takes b\'s field names and answers with b\'s footers', async ($, on) => {
-  const stand = serve(on, TRANSCRIPT)
-  mapAccount(stand, JSON.stringify({ [ACCOUNT_DIRECTORY]: 'b' }))
-  await startSession($, on)
-
-  const range = await $.tool.call({ tool: 'mcp__ctx__read_saved', key: 'big1', from: 10, count: 3 })
-  const found = await $.tool.call({ tool: 'mcp__ctx__read_saved', key: 'big1', match: 'ERROR', count: 2 })
-
-  expect(range.result).toBe('10: line 10\n11: line 11\n12: line 12\n[shown 10-12 of 1000 lines. Continue with from=13.]')
-  expect(found.result).toBe('50: line 50 ERROR\n150: line 150 ERROR\n[2/10 hits in lines 1-1000. More follow: use from=151, or tighten the match.]')
-})
-
-test('profile b: long lines are served in parts with b\'s labels and hint', async ($, on) => {
-  await startAsB($, on, serve(on, row('long', 'x'.repeat(30000))))
-  const first = await $.tool.call({ tool: 'mcp__ctx__read_saved', key: 'long' })
-  const second = await $.tool.call({ tool: 'mcp__ctx__read_saved', key: 'long', from: 1, start_char: 20000 })
-
-  expect(first.result).toBe(`1: ${'x'.repeat(20000)}\n[line 1 cut at 0-19999 of 30000 chars. Continue with from=1 start_char=20000.]`)
-  expect(second.result).toBe(`1@20000: ${'x'.repeat(10000)}\n[shown 1-1 of 1 lines. No more lines.]`)
-})
-
-test('profile b: errors are b\'s and name b\'s fields', async ($, on) => {
-  await startAsB($, on, serve(on, TRANSCRIPT))
-  const call = (input: Record<string, unknown>) => $.tool.call({ tool: 'mcp__ctx__read_saved', ...input })
-
-  expect((await call({})).deny).toBe('key is missing: give the one printed in a trimmed result or digest')
-  expect((await call({ key: 'big1', from: 0 })).deny).toBe('from needs an integer, 1 or more')
-  expect((await call({ key: 'big1', match: 'a', start_char: 1 })).deny).toContain('cannot be combined with match')
-  expect((await call({ key: 'big1', match: '(' })).deny).toBe('match does not compile as a JavaScript regex')
-  expect((await call({ key: 'big1', from: 5000 })).deny).toBe('from 5000 lies beyond the final line (1000 in all)')
-  expect((await call({ key: 'nope' })).deny).toBe('nothing saved under nope; searched the whole file')
-  expect((await call({ key: 'big1', start_char: 6 })).deny).toBe('start_char 6 lies beyond line 1, which has 6 chars')
-  // The other profile's field names are not read.
-  expect((await call({ id: 'big1' })).deny).toContain('key is missing')
-})
-
-test('profile b: a long match line is labelled in b\'s way', async ($, on) => {
-  await startAsB($, on, serve(on, row('wide', `first\n${'a'.repeat(500)}NEEDLE${'b'.repeat(1000)}`)))
-  const out = await $.tool.call({ tool: 'mcp__ctx__read_saved', key: 'wide', match: 'NEEDLE' })
-
-  expect(out.result).toBe(`2@460-759/1506: ${'a'.repeat(40)}NEEDLE${'b'.repeat(254)}\n[1/1 hits in lines 1-2.]`)
-})
-
-test('profile b: a cut reads with b\'s labels, context line of either profile stripped', async ($, on) => {
-  await startAsB($, on, serve(on, WORK))
-  const out = await $.tool.call({ tool: 'mcp__ctx__read_saved', key: 'toolu_1..toolu_1' })
-
-  expect(out.result).toBe(`${numbered(['>> said', 'I will try the cache.', '>> ran Bash with', 'command: npm test', 'npm run lint', 'timeout: 5', '<< Bash returned', 'two failures'])}\n[shown 1-8 of 8 lines. No more lines.]`)
+  expect(stand.logs).toEqual([])
 })

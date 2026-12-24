@@ -3,7 +3,7 @@
 A Claude Code mod that replaces the full-summary compaction with an edit of the history. The session's own model
 condenses finished work into notes and hides old large tool outputs; the rest stays word for word. Two tools let the
 model read a hidden output or a condensed stretch back from the transcript (`recall`) and compact when it is done with
-something (`hide`). Profile `a` and profile `b` use different wording for the same behaviour.
+something (`hide`).
 
 Developed against Claude Code 2.1.341 to 2.1.354. Details: [ctx/AGENTS.md](ctx/AGENTS.md); measurements:
 [docs/compaction.md](docs/compaction.md).
@@ -33,7 +33,7 @@ Use `/plugin` or the installer, not both: the installer refuses a `claude-code-c
 
 ### With the installer (macOS)
 
-It installs what is on `origin/main` of your clone and gives each account a profile. `~/.claude/plugins/` and
+It installs what is on `origin/main` of your clone for any number of accounts. `~/.claude/plugins/` and
 `~/.claude/settings.json` must exist before you run it, and every config folder you give it must use those two (in
 another folder, make them symlinks).
 
@@ -42,12 +42,12 @@ git clone https://github.com/diverru/claude-code-ctx.git
 cd claude-code-ctx
 python3 -m venv .venv                  # Python 3.11.4 or newer
 .venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m ctx_installer a="$HOME/.claude"
+.venv/bin/python -m ctx_installer ~/.claude
 ```
 
-Add `b=<config folder>` for a second account and `--claude <path>` when `claude` is not on `PATH`. Add `--managed` for
-the organization's mod: it asks for confirmation, then uses `sudo`. `--unmanaged` removes the organization's copy and
-goes back to the personal install.
+Add more config folders after it for more accounts, and `--claude <path>` when `claude` is not on `PATH`. Add
+`--managed` for the organization's mod: it asks for confirmation, then uses `sudo`. `--unmanaged` removes the
+organization's copy and goes back to the personal install.
 
 ## See what it did
 

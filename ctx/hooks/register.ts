@@ -1,15 +1,14 @@
 import type { EngineInterface, Register, SessionCompactInput, SessionMessage, UiLogOptions } from 'claude-code'
-import { chooseProfile } from './account'
 import { registerContextLine } from './context'
 import { applyReply, type Edit, parseReply, PlanFailure } from './edit'
 import { clearHideRequest, markCompactionHook, registerHide, resetHideTool } from './hide'
 import { type CompactionOutcome, type CompactionTrigger, type ForkUsage, pruneLedger, recordEvent } from './ledger'
 import { CHARS_PER_TOKEN } from './limits'
-import { getProfile, type Profile, setProfile } from './profiles'
 import { getPendingStart, readLastReplyCalls } from './pending'
 import { registerRecall } from './recall'
 import { registerStats, STATS_ARGUMENTS, STATS_DESCRIPTION } from './stats'
 import { countChars, countKindChars, findLargeOutputs, type Output, splitUnits, type Unit } from './steps'
+import { TEXTS } from './texts'
 import { validateTranscriptForRecall } from './transcript'
 import { accountCompaction, endAccountingSession, registerAccounting } from './usage'
 
@@ -21,15 +20,14 @@ type Plan = Edit & { droppedCutCount: number; isTooLarge: boolean }
 type Trace = { offered: number; droppedCuts: number; proposedCuts?: number; contextTokens?: number; window?: number; fork?: ForkUsage; forkedAt?: number; forkMilliseconds?: number }
 
 function buildPrompt(units: readonly Unit[], instructions?: string): string {
-  const profile = getProfile()
   const rows = units.map((unit, index) => ({
     number: index + 1,
-    kind: profile.kinds[unit.kind === 'step' && !unit.isClosed ? 'openStep' : unit.kind],
+    kind: TEXTS.kinds[unit.kind === 'step' && !unit.isClosed ? 'openStep' : unit.kind],
     size: unit.chars,
     label: unit.label,
   }))
 
-  return profile.buildForkPrompt(rows, instructions)
+  return TEXTS.buildForkPrompt(rows, instructions)
 }
 
 // A note, a step that can be cut and has a call to recall by, or a step with a large output to hide.
@@ -63,7 +61,6 @@ async function isAboveWindowShare($: EngineInterface, messages: readonly Session
 
 // The mod's own request only edits, so it needs no size check: core never summarizes it.
 async function planEditing($: EngineInterface, e: SessionCompactInput, isOwnRequest: boolean, trace: Trace, logOptions?: UiLogOptions): Promise<Plan | undefined> {
-  const profile = getProfile()
   // A stub and a note promise the recall tool, and only the transcript says where the last response began.
   let lastCalls: Set<string>
   try {
@@ -97,9 +94,9 @@ async function planEditing($: EngineInterface, e: SessionCompactInput, isOwnRequ
   }
   if (!reply.isAnswered) throw new PlanFailure(`fork-${reply.reason}`, `the fork gave no answer (${reply.reason})`)
 
-  const parsed = parseReply(reply.text, profile)
+  const parsed = parseReply(reply.text)
   trace.proposedCuts = parsed.cuts.length
-  const { edit, droppedCutCount } = applyReply(e.messages, units, outputs, parsed, profile)
+  const { edit, droppedCutCount } = applyReply(e.messages, units, outputs, parsed)
   trace.droppedCuts = droppedCutCount
   if (edit === undefined) {
     if (droppedCutCount > 0) throw new PlanFailure('no-valid-cut', `none of the ${droppedCutCount} proposed cuts could be applied`)
@@ -139,32 +136,17 @@ function getEmptyOutcome(trace: Trace, failure: PlanFailure | undefined, isOwnRe
   return isOwnRequest ? 'skip' : 'no-candidates'
 }
 
-// Both profiles' tools are named as literals: the engine reads the names from this file.
-async function registerTools($: EngineInterface, profile: Profile): Promise<void> {
-  if (profile.id === 'a') {
-    try {
-      await $.tool.register({ name: 'recall', description: profile.recallDescription, inputSchema: profile.recallInputSchema, isDeferred: false, isReadOnly: true })
-    } catch {
-      $.ui.log('the recall tool is not registered')
-    }
-    try {
-      await $.tool.register({ name: 'hide', description: profile.hideDescription, inputSchema: profile.hideInputSchema, isDeferred: false })
-    } catch {
-      $.ui.log('the hide tool is not registered')
-    }
-
-    return
-  }
-
+// The tool names are literals: the engine reads them from this file.
+async function registerTools($: EngineInterface): Promise<void> {
   try {
-    await $.tool.register({ name: 'read_saved', description: profile.recallDescription, inputSchema: profile.recallInputSchema, isDeferred: false, isReadOnly: true })
+    await $.tool.register({ name: 'recall', description: TEXTS.recallDescription, inputSchema: TEXTS.recallInputSchema, isDeferred: false, isReadOnly: true })
   } catch {
-    $.ui.log('the read_saved tool is not registered')
+    $.ui.log('the recall tool is not registered')
   }
   try {
-    await $.tool.register({ name: 'trim', description: profile.hideDescription, inputSchema: profile.hideInputSchema, isDeferred: false })
+    await $.tool.register({ name: 'hide', description: TEXTS.hideDescription, inputSchema: TEXTS.hideInputSchema, isDeferred: false })
   } catch {
-    $.ui.log('the trim tool is not registered')
+    $.ui.log('the hide tool is not registered')
   }
 }
 
@@ -182,13 +164,10 @@ export const register: Register = on => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  // The only session.start hook (a second one without a matcher throws). The account picks the profile,
-  // and the profile the tools: their names and texts differ per profile.
+  // The only session.start hook (a second one without a matcher throws).
   on('session.start', async ($, e, next) => {
     resetHideTool()
-    const profile = await chooseProfile($)
-    setProfile(profile)
-    await registerTools($, profile)
+    await registerTools($)
     try {
       await $.command.register({ name: 'ctx-stats', description: STATS_DESCRIPTION, argumentHint: STATS_ARGUMENTS })
     } catch {

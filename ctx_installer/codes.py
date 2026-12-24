@@ -1,11 +1,6 @@
 from enum import StrEnum
 
 
-class ProfileName(StrEnum):
-    A = "a"
-    B = "b"
-
-
 class PluginIdentity:
     """The identity of the plugin and its marketplace, shared by several classes."""
 

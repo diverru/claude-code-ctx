@@ -17,16 +17,15 @@ notes of its own and hides old large tool outputs.
   call before it has its result at or after it.
 - `hooks/steps.ts` splits the messages before the pending start into units: a **step** is a run of consecutive assistant rows plus the
   result-only user rows after it; a **user** unit is a user row with text of its own; a **note** and a **state** are user rows
-  without tool results that open with the complete header line this mod writes (a note's carries its two ids). Notes and state
-  notes of both profiles are recognized; only the active profile's are written. A row that only begins like a header is the
-  user's. A step can be cut only
+  without tool results that open with the complete header line this mod writes (a note's carries its two ids). A row that only
+  begins like a header is the user's. A step can be cut only
   when every call in it has its result in it, every result its call, and no earlier call is answered from it or after it (the
   late result of a streamed response: a note there would part the two); a row that mixes words and results therefore fixes the
   step it answers.
 - It asks the session's own model (`$.model.fork`, no `effort`, so the prompt cache is shared) with one prompt that lists every
   unit (number, kind, size in characters, tools with input heads or a text head, each line bounded) and the compaction's
-  `instructions` as guidance. The reply must hold one JSON object in the profile's keys (a: `cuts` of `from`/`to`/`note`, `hide`,
-  `state`). A reply that is JSON as a whole must be that object; otherwise the outer object is taken from the prose or
+  `instructions` as guidance. The reply must hold one JSON object with `cuts` (each `from`/`to`/`note`), `hide` and
+  `state`. A reply that is JSON as a whole must be that object; otherwise the outer object is taken from the prose or
   code fence around it.
 - `hooks/edit.ts` refuses the whole reply only when its structure cannot be trusted, with the code the ledger records:
   `bad-reply` (not JSON, wrong shape), `bad-range` (a number out of bounds or `from` over `to`), `overlap`. Anything else is
@@ -70,7 +69,7 @@ notes of its own and hides old large tool outputs.
 
 ## The context line and the hide tool
 
-- `hooks/context.ts` appends the profile's context line (a: `[context: <K>k of <W>k tokens]`, b: `[ctx <K>k/<W>k]`) to every tool result of the main
+- `hooks/context.ts` appends the context line `[context: <K>k of <W>k tokens]` to every tool result of the main
   conversation (`session.append`, door `tool-result`; a subagent's rows are left alone). K is
   `context.tokens` of `$.session.usage()`, the input of the last request; W is the model window,
   because the per-row call skips the breakdown.
@@ -83,12 +82,12 @@ notes of its own and hides old large tool outputs.
 - After the mod's own compaction the classic terminal prints the returned history again under the
   boundary; a mod cannot mark rows as ctrl+o-only and a `ui.render` answer does not reach rows printed in
   that burst. This is accepted.
-- `hooks/register.ts` holds the only `session.start` hook: it picks the profile, registers that profile's two tools with literal
+- `hooks/register.ts` holds the only `session.start` hook: it registers the two tools with literal
   names (the engine reads them from the source; a second unmatched hook on one event throws) and the `ctx-stats` command.
   `session.append`, `session.state`, `session.compact`, `session.load`, `session.end`, `turn.step` and `turn.complete` are each
   hooked once.
-- `hooks/hide.ts` serves the hide tool (`mcp__ctx__hide` or `mcp__ctx__trim`, answered at `tool.call`,
-  not deferred) with one optional input, the text to keep (`keep` in profile a, `retain` in b). It answers "queued" (in the profile's words) at once and records the request in
+- `hooks/hide.ts` serves the hide tool (`mcp__ctx__hide`, answered at `tool.call`,
+  not deferred) with one optional input, the text to keep (`keep`). It answers "queued" at once and records the request in
   memory; several calls before idle merge their keep texts with "; ". Compaction is rejected while a
   turn runs, so the request runs when `session.state` reports `idle`: `$.session.compact({ instructions })`,
   then the request is cleared. The request is also dropped on `session.load` (resume, clear, branch),
@@ -96,17 +95,17 @@ notes of its own and hides old large tool outputs.
   reload and waits while a background agent keeps the session busy. The main thread only.
 - On some accounts the engine skips a personal mod's compaction hook, so the hide tool's compaction is a full summary. The
   mod learns it from that request: the hook marks that it ran, and a `$.session.compact` that resolved without the mark turns
-  the hide tool off until the next `session.start` (one log line; the tool answers with a deny in the profile's words and queues
+  the hide tool off until the next `session.start` (one log line; the tool answers with a deny and queues
   nothing). A rejected call and a `{ skip }` say nothing about the hook. Recall, the context line and stats stay.
 
 ## The recall tool
 
-- `hooks/recall.ts` serves the recall tool (`mcp__ctx__recall` or `mcp__ctx__read_saved`), registered by `hooks/register.ts` at
+- `hooks/recall.ts` serves the recall tool (`mcp__ctx__recall`), registered by `hooks/register.ts` at
   `session.start` (`isDeferred: false`, `isReadOnly`).
 - It is answered at `tool.call`, ahead of the permission check, so a recall asks no permission.
-- Input, under the profile's field names (a: `id`, `pattern`, `offset`, `limit`, `char_offset`): the id of a hidden output (its
+- Input (`id`, `pattern`, `offset`, `limit`, `char_offset`): the id of a hidden output (its
   tool_use_id; the name `tool_use_id` is reserved in a tool call) or of a note (`<first>..<last>`), an optional regular expression (JavaScript), a 1-based line to
-  start at, a count and a character to start at within one long line. Below, "id", "pattern", "offset", "limit" and "char_offset" stand for those five (b: `key`, `match`, `from`, `count`, `start_char`).
+  start at, a count and a character to start at within one long line.
 - Without `pattern`: lines from `offset` until `limit` lines (default 400, at most 2000) or the reply
   cap of 20000 characters of line text. A line that does not fit is served in parts: `char_offset`
   (0-based, for the `offset` line) reads on, and the last line of the reply gives the exact call.
@@ -117,7 +116,7 @@ notes of its own and hides old large tool outputs.
   `$.fs` in 4 MiB byte ranges by `hooks/transcript.ts`. `$.session.messages` is not used: it holds only the rows since the
   last compaction. For an output id the tool takes the first `tool_result` row with the id that is not a stub.
 - For a note's id `hooks/replay.ts` renders the transcript from the step of the first call to the result of the last one: assistant
-  text, each call with its full input (a string input as it is, so it reads by lines) and each result, under the profile's labels.
+  text, each call with its full input (a string input as it is, so it reads by lines) and each result, each under a label.
   Thinking, user words, sidechain rows, repeated uuids and repeated calls or results are skipped, and so is a text the same reply
   (`message.id`) already gave: a compaction writes the kept rows again under fresh uuids. So are the calls and replies of rows
   before the first call, which such a copy can put inside the stretch; their ids are matched in the row text, unparsed. The reply
@@ -129,29 +128,20 @@ notes of its own and hides old large tool outputs.
   the transcript path must be set and the file not over 512 MiB, otherwise nothing is changed.
 - An unknown id, bad input or a missing transcript gives an error result, never a throw.
 
-## Profiles
+## Texts
 
-`hooks/profiles.ts` holds two complete built-in profiles, `a` and `b`. Profile a and profile b use different wording,
-with the same meaning, in everything the model reads: the two tool names (a: `recall` and `hide`; b: `read_saved`
-and `trim`), both tool descriptions and field descriptions, the stub, the note and state headers, the context line, the fork prompt
-with its unit kinds and reply keys (b: `fold` of `begin`/`end`/`digest`, `drop`, `status`), the labels of a recalled note,
-the hide answers, the tool input field names (a: `id`, `pattern`, `offset`, `limit`, `char_offset`, `keep`; b: `key`, `match`,
-`from`, `count`, `start_char`, `retain`), the recall reply footers, line labels and error messages. The stats table is the
-same for both. `hooks/test-support.ts` checks the difference. Keep the texts short.
+`hooks/texts.ts` holds every text the model reads: the tool and field descriptions, the stub, the note and state headers,
+the context line, the fork prompt with its unit kinds and reply keys, the labels of a recalled note, the hide answers and
+the recall reply footers and error messages. Keep them short.
 
-- The account key is `CLAUDE_CONFIG_DIR` of the process (`$.env.get`), else `$HOME/.claude`, trailing slashes dropped. An account
-  other than the default one has its own. A transcript path is no key: accounts may share a projects folder through a link.
-- `accounts.json` in the plugin data folder maps a key to a profile: `{ "/path/to/account/config/dir": "a" | "b" }`. An unknown
-  account, a missing or broken file or any other value gives profile `a` and one debug log line. The data folder is
-  `CLAUDE_PLUGIN_DATA` from `$.process.hookEnv()`, shared by every account that uses the install.
-- The profile is chosen once at `session.start` and held in module state (`getProfile()`); compaction, the context line and the
-  tool answers read it. Recall serves both profiles' tool names and strips the context line and skips the stubs of both
-  formats, so a transcript that holds both after a remap still recalls.
-- A stub prefix is a prefix test: profile a keeps `[Output hidden at compaction`, so stubs of earlier versions still count.
+It also recognizes the stubs, notes, state notes and context line of an earlier format, which old transcripts hold: recall
+skips those stubs and strips that line, and a compaction reads those notes and state notes as its own. Nothing writes that
+format. A stub is known by its prefix alone.
 
 ## The ledger, the totals and the stats command
 
-Two files per session in the plugin data folder, both numbers and closed names only, never model or tool text.
+Two files per session in the plugin data folder (`CLAUDE_PLUGIN_DATA` from `$.process.hookEnv()`, shared by every account
+that uses the install), both numbers and closed names only, never model or tool text.
 
 ### Ledger
 
@@ -276,7 +266,7 @@ Two files per session in the plugin data folder, both numbers and closed names o
 - What the measures cannot show: whether the condensed history kept the work on track (a repeated read or command is a
   hint, not proof), and what Claude's own compaction would have made of the same history (its numbers are medians, not a
   run). A `/rewind` shortens the history and neither the row nor the report knows it.
-- Knobs: the fork prompt (`hooks/profiles.ts`), `MIN_OUTPUT_CHARS` (`hooks/limits.ts`), `MAX_WINDOW_SHARE`
+- Knobs: the fork prompt (`hooks/texts.ts`), `MIN_OUTPUT_CHARS` (`hooks/limits.ts`), `MAX_WINDOW_SHARE`
   (`hooks/register.ts`), and Claude Code's `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`, the size from which an idle session is compacted.
 
 ## Loading and checking
@@ -292,19 +282,16 @@ methods of `Uint8Array` that the engine's runtime has and the TypeScript lib lac
 ## Installing
 
 `/plugin marketplace add diverru/claude-code-ctx` and `/plugin install ctx@claude-code-ctx` install the mod for one
-config folder; every account then runs profile `a`. The installer (`../ctx_installer/`, macOS) is the other way: it gives
-several accounts that share their plugins a profile each, and installs the organization's mod. Both name their
+config folder. The installer (`../ctx_installer/`, macOS) is the other way: it installs the mod for any number of
+accounts that share their plugins, and installs the organization's mod. Both name their
 marketplace `claude-code-ctx`, so a machine uses one of them: the installer refuses a marketplace of that name that is
 not its own folder.
 
-The person who owns the machine runs `python -m ctx_installer [--claude PATH] a=<account dir> [b=<account dir>]` from
-the repository root in a terminal; an agent never runs it. Each argument is `<profile>=<account dir>`, with the profile
-`a` or `b` of `hooks/profiles.ts`, each at most once; give every account that shares the install. Each dir is the
-account's real config folder, the value of its `CLAUDE_CONFIG_DIR` (`$HOME/.claude` when unset): an absolute physical
-path, not a symlink to it. The mod matches `accounts.json` keys to that value, so another spelling of the same folder
-falls back to profile `a`. An account whose config path goes through a symlink is not supported: never pass its resolved
-physical path instead, because that is a different key than the one the account launches with. The installer runs the
-`claude` found on `PATH`, or the one given with `--claude`, with `CLAUDE_CONFIG_DIR` of the first account.
+The person who owns the machine runs `python -m ctx_installer [--claude PATH] <account dir>...` from the repository root
+in a terminal; an agent never runs it. Each argument is the absolute config folder of one account, the value of its
+`CLAUDE_CONFIG_DIR` (`$HOME/.claude` when unset); give every account that shares the install, each once. A folder may
+be a symlink, and two arguments that lead to one folder are refused. The installer runs the `claude` found on `PATH`, or
+the one given with `--claude`, with `CLAUDE_CONFIG_DIR` of the first account, and ends by listing the accounts.
 
 There are three modes:
 
@@ -322,7 +309,7 @@ run again; the second run finishes the job.
 
 Without a flag the installer takes the current `origin/main`, checks that every account shares the `plugins` and `settings.json` of `~/.claude`, and stages
 and validates a copy of this folder in the `claude-code-ctx` marketplace under `~/.local/share/claude-code-ctx-marketplace/`. It replaces an installed `ctx` (user scope, `--keep-data`),
-installs `ctx@claude-code-ctx`, merges the account-to-profile pairs into `accounts.json` of the plugin data folder, checks that the
+installs `ctx@claude-code-ctx`, checks that the
 installed copy equals the commit and removes the previous staging folder named by the old marketplace manifest, if this installer created it. Running it again upgrades to the current `origin/main`. An upgrade that fails before the new
 plugin is installed returns the manifest to the previous version and removes the new staging folder. The `claude-code-ctx` marketplace manifest is the installer's own file: one that does not fit the shape it writes (another plugin, missing or extra keys) stops the install, and edits that fit it are overwritten.
 
@@ -359,9 +346,9 @@ plugin is installed returns the manifest to the previous version and removes the
 
 ## Rules
 
-- No settings UI. The state is the pending hide request, the chosen profile and the accounting of the current session, in
-  memory, and `accounts.json`, the ledger and the totals in the plugin data folder.
+- No settings UI. The state is the pending hide request and the accounting of the current session, in memory, and the
+  ledger and the totals in the plugin data folder.
 - The kit does not stamp a plugin's own `$` call as its origin, so the tests of the own-request branch call the compaction
   handler themselves, with that origin and a stand-in of `$`; the path from the hide tool to that call is checked live.
-- `hooks/register.test.ts` covers the compaction (cuts, refused replies, dropped cuts, stubs), the hide tool and the ledger of a compaction, `hooks/hide.test.ts` an account whose engine skips the hook (over stand-ins of `on` and `$`), `hooks/recall.test.ts` the recall tool and the profile choice, `hooks/context.test.ts` the context line, `hooks/profiles.test.ts` the profile texts, `hooks/usage.test.ts` the accounting of turns and cache misses and `hooks/stats.test.ts` the stats command; `hooks/test-support.ts` stands for the engine's files and environment. The profile is set at `session.start` and stays for the rest of a test file, so a test that starts a session with profile b goes last. The kit's rules for a test's stand-ins: each is registered with `on` before the test's first call on `$` (that call loads the plugins), once per event, with an answer of plain data (no functions); nothing beneath the plugins answers `ui.log` unless the test does, so `engine()` does. Keep the tests in step with the code.
+- `hooks/register.test.ts` covers the compaction (cuts, refused replies, dropped cuts, stubs), the hide tool and the ledger of a compaction, `hooks/hide.test.ts` an account whose engine skips the hook (over stand-ins of `on` and `$`), `hooks/recall.test.ts` the recall tool and the session start, `hooks/context.test.ts` the context line, `hooks/texts.test.ts` the texts, `hooks/usage.test.ts` the accounting of turns and cache misses and `hooks/stats.test.ts` the stats command; `hooks/test-support.ts` stands for the engine's files and session id. The kit's rules for a test's stand-ins: each is registered with `on` before the test's first call on `$` (that call loads the plugins), once per event, with an answer of plain data (no functions); nothing beneath the plugins answers `ui.log` unless the test does, so `engine()` does. Keep the tests in step with the code.
 - Keep the folder neutral: no local paths, no personal data.

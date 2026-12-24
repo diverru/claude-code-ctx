@@ -1,5 +1,5 @@
 {
   "name": "ctx",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Replaces the full-summary compaction with model-guided condensing of finished work and hiding of large tool outputs."
 }

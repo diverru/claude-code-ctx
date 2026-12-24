@@ -1,6 +1,6 @@
 import type { EngineInterface, On } from 'claude-code'
 import { recordEvent } from './ledger'
-import { getProfile } from './profiles'
+import { TEXTS } from './texts'
 
 // The tool only records the request: compaction is rejected while a turn runs, so it starts when the session goes idle.
 // The request is dropped when the conversation is swapped or ends, and when a compaction of the main thread ran meanwhile.
@@ -25,18 +25,16 @@ export function resetHideTool(): void {
   isEditingRefused = false
 }
 
-// Both profiles' tools are served; only the one the profile registered is ever called.
 async function serveHide($: EngineInterface, e: { agentId?: string }): Promise<{ result: string } | { deny: string }> {
-  const profile = getProfile()
-  if (e.agentId !== undefined) return { deny: profile.subagentDeniedText }
-  if (isEditingRefused) return { deny: profile.editingRefusedText }
+  if (e.agentId !== undefined) return { deny: TEXTS.subagentDeniedText }
+  if (isEditingRefused) return { deny: TEXTS.editingRefusedText }
 
-  const keep = (e as Record<string, unknown>)[profile.keepField]
+  const keep = (e as Record<string, unknown>)[TEXTS.keepField]
   const trimmed = typeof keep === 'string' ? keep.trim() : ''
   pendingKeeps = [...(pendingKeeps ?? []), ...(trimmed === '' ? [] : [trimmed])]
   await recordEvent($, { event: 'hide' })
 
-  return { result: profile.queuedText }
+  return { result: TEXTS.queuedText }
 }
 
 // A rejected call and a skipped compaction say nothing about the hook: nothing was compacted.
@@ -62,7 +60,6 @@ async function runHideRequest($: EngineInterface): Promise<void> {
 
 export function registerHide(on: On): void {
   on('tool.call', { tool: 'mcp__ctx__hide' }, ($, e) => serveHide($, e))
-  on('tool.call', { tool: 'mcp__ctx__trim' }, ($, e) => serveHide($, e))
 
   on('session.state', async ($, e, next) => {
     const echoed = await next(e)

@@ -6,7 +6,7 @@ from ctx_installer.documents import JsonObject, ManagedPolicyDocument
 from ctx_installer.errors import InstallerError
 from ctx_installer.json_document import JsonDocument
 from ctx_installer.path_walker import PathWalker
-from ctx_installer.records import AccountEntry, ManagedLayout
+from ctx_installer.records import ManagedLayout
 
 
 class ManagedPolicyChecker:
@@ -15,11 +15,9 @@ class ManagedPolicyChecker:
     def __init__(self, layout: ManagedLayout) -> None:
         self.layout = layout
 
-    def check(self, accounts: list[AccountEntry]) -> None:
-        for account in accounts:
-            self._check_remote_settings(
-                Path(account.directory) / "remote-settings.json"
-            )
+    def check(self, account_directories: list[str]) -> None:
+        for directory in account_directories:
+            self._check_remote_settings(Path(directory) / "remote-settings.json")
         for path in self._list_policy_files():
             self._check_policy_file(path)
 

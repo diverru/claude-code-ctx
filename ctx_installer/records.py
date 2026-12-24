@@ -1,14 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from ctx_installer.codes import ProfileName
-
-
-@dataclass(frozen=True)
-class AccountEntry:
-    profile: ProfileName
-    directory: str
-
 
 @dataclass(frozen=True)
 class PluginRelease:
@@ -34,12 +26,6 @@ class IndexState:
 
 
 @dataclass(frozen=True)
-class InstallResult:
-    release: PluginRelease
-    mapping_lines: list[str]
-
-
-@dataclass(frozen=True)
 class InstallLayout:
     marketplace_directory: Path
     plugins_directory: Path
@@ -47,7 +33,6 @@ class InstallLayout:
     known_file: Path
     installed_file: Path
     manifest_file: Path
-    accounts_file: Path
     settings_file: Path
     data_copy_directory: Path
     lock_file: Path
@@ -65,7 +50,6 @@ class InstallLayout:
             known_file=plugins_directory / "known_marketplaces.json",
             installed_file=plugins_directory / "installed_plugins.json",
             manifest_file=marketplace_directory / ".claude-plugin/marketplace.json",
-            accounts_file=data_directory / "accounts.json",
             settings_file=home / ".claude/settings.json",
             data_copy_directory=data_copy_directory,
             lock_file=data_copy_directory / "installer.lock",

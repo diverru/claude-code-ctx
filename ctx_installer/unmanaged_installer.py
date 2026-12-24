@@ -10,10 +10,9 @@ from ctx_installer.managed_site import ManagedSite
 from ctx_installer.path_walker import PathWalker
 from ctx_installer.plugin_source import PluginSource
 from ctx_installer.records import (
-    AccountEntry,
     IndexState,
     InstallLayout,
-    InstallResult,
+    PluginRelease,
 )
 from ctx_installer.release_preparer import ReleasePreparer
 from ctx_installer.stage import StageDirectory
@@ -27,14 +26,14 @@ class UnmanagedInstaller:
         self,
         *,
         layout: InstallLayout,
-        accounts: list[AccountEntry],
+        account_directories: list[str],
         source: PluginSource,
         claude: ClaudeClient,
         site: ManagedSite,
         terminal: Terminal,
     ) -> None:
         self.layout = layout
-        self.accounts = accounts
+        self.account_directories = account_directories
         self.source = source
         self.claude = claude
         self.site = site
@@ -42,14 +41,14 @@ class UnmanagedInstaller:
         self.data_guard = DataGuard(layout)
         self.context_installer = ContextInstaller(
             layout=layout,
-            accounts=accounts,
+            account_directories=account_directories,
             source=source,
             claude=claude,
             is_managed_record_allowed=True,
             other_source=site.layout.root_directory,
         )
 
-    def install(self) -> InstallResult:
+    def install(self) -> PluginRelease:
         index = self._check_prerequisites()
         preparer = ReleasePreparer(source=self.source, claude=self.claude)
         prepared = preparer.read()
@@ -63,7 +62,7 @@ class UnmanagedInstaller:
         try:
             self.context_installer.prepare(prepared)
             self._remove_organization_copy(index)
-            result = self.context_installer.activate()
+            release = self.context_installer.activate()
             self._verify_no_managed_record()
             self.data_guard.discard()
         except (InstallerError, OSError, KeyboardInterrupt) as error:
@@ -75,7 +74,7 @@ class UnmanagedInstaller:
             except (InstallerError, OSError, KeyboardInterrupt):
                 state = "unknown, it could not be read"
             raise InterruptedRunError(reason=error, state=state, notes=notes) from error
-        return result
+        return release
 
     def _read_index(self) -> IndexState:
         return PluginIndexReader.read(

@@ -1,4 +1,3 @@
-from ctx_installer.accounts_store import AccountsStore
 from ctx_installer.claude_client import ClaudeClient
 from ctx_installer.codes import PluginIdentity
 from ctx_installer.data_guard import DataGuard
@@ -11,10 +10,9 @@ from ctx_installer.path_walker import PathWalker
 from ctx_installer.plugin_source import PluginSource
 from ctx_installer.policy_checker import ManagedPolicyChecker
 from ctx_installer.records import (
-    AccountEntry,
     IndexState,
     InstallLayout,
-    InstallResult,
+    PluginRelease,
 )
 from ctx_installer.release_preparer import ReleasePreparer
 from ctx_installer.root_archive import RootArchive
@@ -29,32 +27,33 @@ class ManagedInstaller:
         self,
         *,
         layout: InstallLayout,
-        accounts: list[AccountEntry],
+        account_directories: list[str],
         source: PluginSource,
         claude: ClaudeClient,
         site: ManagedSite,
         terminal: Terminal,
     ) -> None:
         self.layout = layout
-        self.accounts = accounts
+        self.account_directories = account_directories
         self.source = source
         self.claude = claude
         self.site = site
         self.terminal = terminal
-        self.accounts_store = AccountsStore(layout)
         self.data_guard = DataGuard(layout)
         self.policy_checker = ManagedPolicyChecker(site.layout)
         self.is_upgrade = False
         self.is_personal_removal_started = False
 
-    def install(self) -> InstallResult:
+    def install(self) -> PluginRelease:
         preparer = ReleasePreparer(source=self.source, claude=self.claude)
         prepared = preparer.read()
         self.claude.validate_executable()
-        SharedLinkChecker.check(accounts=self.accounts, layout=self.layout)
+        SharedLinkChecker.check(
+            account_directories=self.account_directories, layout=self.layout
+        )
         # The paths are checked first: the policy checker reads files under them.
         previous_stages = self.site.read_stages()
-        self.policy_checker.check(self.accounts)
+        self.policy_checker.check(self.account_directories)
         self.is_upgrade = self.site.drop_in.is_present
         index = self._read_index(self.is_upgrade)
         if not self.is_upgrade:
@@ -67,7 +66,6 @@ class ManagedInstaller:
                 "organization's mod. Start a Claude Code session so that it relabels "
                 "the record, or run --unmanaged and then --managed."
             )
-        self.accounts_store.validate_existing()
         self.data_guard.validate_source()
         name = preparer.validate(prepared)
         content = RootArchive.from_git_archive(prepared.archive)
@@ -82,18 +80,16 @@ class ManagedInstaller:
             self._place_root_copy(stage, content)
             if not self.is_upgrade:
                 self._remove_personal_copy(index)
-            mapping = self._write_mapping()
             self._write_drop_in()
             if previous_stages:
                 self.site.root_runner.remove_trees(
                     [previous.path for previous in previous_stages]
                 )
             self._verify(stage, content, previous_stages)
-            mapping_lines = self.accounts_store.read_mapping_lines(mapping)
             self.data_guard.discard()
         except (InstallerError, OSError, KeyboardInterrupt) as error:
             raise self._recover(error, stage=stage, original=index) from error
-        return InstallResult(release=prepared.release, mapping_lines=mapping_lines)
+        return prepared.release
 
     def _read_index(self, is_managed_record_allowed: bool) -> IndexState:
         return PluginIndexReader.read(
@@ -168,13 +164,6 @@ class ManagedInstaller:
                 ["plugin", "marketplace", "remove", PluginIdentity.MARKETPLACE_NAME]
             )
         self.data_guard.restore_and_verify()
-
-    def _write_mapping(self) -> dict[str, str]:
-        mapping = AccountsStore.build_mapping(self.accounts)
-        if not self.accounts_store.is_mapping_stored(mapping):
-            self.layout.data_directory.mkdir(parents=True, exist_ok=True)
-            self.accounts_store.write_merged(mapping)
-        return mapping
 
     def _write_drop_in(self) -> None:
         layout = self.site.layout
@@ -294,7 +283,9 @@ class ManagedInstaller:
             return [f"{message} {advice}".rstrip()]
         # Checked once at the end, so that it cannot keep the install from running.
         try:
-            SharedLinkChecker.check(accounts=self.accounts, layout=self.layout)
+            SharedLinkChecker.check(
+                account_directories=self.account_directories, layout=self.layout
+            )
         except InstallerError as error:
             notes.append(str(error))
         return notes

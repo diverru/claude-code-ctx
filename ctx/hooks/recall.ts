@@ -1,7 +1,7 @@
 import type { EngineInterface, On } from 'claude-code'
 import { recordEvent } from './ledger'
 import { DEFAULT_LIMIT, DEFAULT_MATCHES, MATCH_CHARS, MAX_LIMIT, MAX_REPLY_CHARS } from './limits'
-import { ANY_CONTEXT_LINE_PATTERN, getProfile, isStubText } from './profiles'
+import { ANY_CONTEXT_LINE_PATTERN, isStubText, TEXTS } from './texts'
 import { type Block, findSteps, getBlockText } from './replay'
 import { getSessionTranscript, MAX_SCAN_BYTES, scanTranscriptLines, TranscriptError, type TranscriptFile } from './transcript'
 import { accountRecall } from './usage'
@@ -10,13 +10,13 @@ const MATCH_LEAD_CHARS = 40
 // A note's id is the first and the last call it condensed; a hidden output's id is its own call, which holds no dots.
 const CUT_ID_PATTERN = /^([^.]+)\.\.([^.]+)$/
 
-// `tool_use_id` is reserved in a tool call's input, so the id comes under the profile's own field name.
+// `tool_use_id` is reserved in a tool call's input, so the id comes under a field name of its own.
 type RecallInput = { id: string; pattern?: string; offset?: number; limit?: number; charOffset?: number }
 
 class RecallError extends Error {}
 
 function parseInput(rawInput: Record<string, unknown>): RecallInput {
-  const { errors, fields } = getProfile()
+  const { errors, fields } = TEXTS
   const id = rawInput[fields.id]
   const pattern = rawInput[fields.pattern]
   const offset = rawInput[fields.offset]
@@ -87,8 +87,8 @@ function formatRange(lines: string[], input: RecallInput): string {
   const limit = Math.min(input.limit ?? DEFAULT_LIMIT, MAX_LIMIT)
   const charOffset = input.charOffset ?? 0
   const startLine = lines[start - 1]
-  if (startLine === undefined) throw new RecallError(getProfile().errors.offsetPastEnd(start, total))
-  if (charOffset > 0 && charOffset >= startLine.length) throw new RecallError(getProfile().errors.partPastEnd(charOffset, start, startLine.length))
+  if (startLine === undefined) throw new RecallError(TEXTS.errors.offsetPastEnd(start, total))
+  if (charOffset > 0 && charOffset >= startLine.length) throw new RecallError(TEXTS.errors.partPastEnd(charOffset, start, startLine.length))
 
   const shown: string[] = []
   let usedChars = 0
@@ -97,33 +97,33 @@ function formatRange(lines: string[], input: RecallInput): string {
     const line = lines[next - 1]!
     const from = next === start ? snapBack(line, charOffset) : 0
     const rest = line.slice(from)
-    const label = from > 0 ? getProfile().buildPartLabel(next, from) : `${next}`
+    const label = from > 0 ? TEXTS.buildPartLabel(next, from) : `${next}`
     if (usedChars + rest.length > MAX_REPLY_CHARS) {
       if (shown.length > 0) break
       const part = rest.slice(0, snapBack(rest, MAX_REPLY_CHARS))
       const to = from + part.length
       shown.push(`${label}: ${part}`)
 
-      return [...shown, getProfile().partFooter(start, from, to, startLine.length)].join('\n')
+      return [...shown, TEXTS.partFooter(start, from, to, startLine.length)].join('\n')
     }
     usedChars += rest.length
     shown.push(`${label}: ${rest}`)
   }
 
-  return [...shown, getProfile().rangeFooter(start, next - 1, total, next <= total ? next : undefined)].join('\n')
+  return [...shown, TEXTS.rangeFooter(start, next - 1, total, next <= total ? next : undefined)].join('\n')
 }
 
 // Each match shows MATCH_CHARS of its line, starting a little before the match.
 function formatMatches(lines: string[], input: RecallInput): string {
   const start = input.offset ?? 1
   const limit = Math.min(input.limit ?? DEFAULT_MATCHES, MAX_LIMIT)
-  if (start > lines.length) throw new RecallError(getProfile().errors.offsetPastEnd(start, lines.length))
+  if (start > lines.length) throw new RecallError(TEXTS.errors.offsetPastEnd(start, lines.length))
 
   let regex: RegExp
   try {
     regex = new RegExp(input.pattern as string)
   } catch {
-    throw new RecallError(getProfile().errors.badPattern)
+    throw new RecallError(TEXTS.errors.badPattern)
   }
 
   const shown: string[] = []
@@ -144,7 +144,7 @@ function formatMatches(lines: string[], input: RecallInput): string {
     const windowEnd = Math.min(windowStart + MATCH_CHARS, line.length)
     const from = snapForward(line, windowStart)
     const part = line.slice(from, snapBack(line, windowEnd))
-    const label = part.length === line.length ? `${number}` : getProfile().buildSpanLabel(number, from, from + part.length - 1, line.length)
+    const label = part.length === line.length ? `${number}` : TEXTS.buildSpanLabel(number, from, from + part.length - 1, line.length)
     if (shown.length >= limit || usedChars + part.length > MAX_REPLY_CHARS) {
       isFull = true
       continue
@@ -154,7 +154,7 @@ function formatMatches(lines: string[], input: RecallInput): string {
     shown.push(`${label}: ${part}`)
   }
 
-  const footer = getProfile().matchesFooter(shown.length, matchCount, start, lines.length, shown.length < matchCount ? lastShown + 1 : undefined)
+  const footer = TEXTS.matchesFooter(shown.length, matchCount, start, lines.length, shown.length < matchCount ? lastShown + 1 : undefined)
 
   return [...shown, footer].join('\n')
 }
@@ -166,7 +166,7 @@ async function recall($: EngineInterface, input: RecallInput): Promise<string> {
   if (text === undefined) {
     const scan = file.size > MAX_SCAN_BYTES ? { scannedMiB: MAX_SCAN_BYTES / 2 ** 20, totalMiB: Math.round(file.size / 2 ** 20) } : undefined
 
-    const { errors } = getProfile()
+    const { errors } = TEXTS
 
     throw new RecallError(cut === null ? errors.notFound(input.id, scan) : errors.noteNotFound(input.id, scan))
   }
@@ -187,12 +187,11 @@ async function serveRecall($: EngineInterface, e: unknown) {
 
     return { result }
   } catch (error) {
-    return { deny: error instanceof RecallError || error instanceof TranscriptError ? error.message : getProfile().errors.failed(String(error).slice(0, 200)) }
+    return { deny: error instanceof RecallError || error instanceof TranscriptError ? error.message : TEXTS.errors.failed(String(error).slice(0, 200)) }
   }
 }
 
 // At tool.call the answer comes ahead of the permission check: reading the session's own transcript needs no prompt.
 export function registerRecall(on: On): void {
   on('tool.call', { tool: 'mcp__ctx__recall' }, ($, e) => serveRecall($, e))
-  on('tool.call', { tool: 'mcp__ctx__read_saved' }, ($, e) => serveRecall($, e))
 }

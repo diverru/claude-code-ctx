@@ -1,6 +1,5 @@
 import { DEFAULT_LIMIT, DEFAULT_MATCHES, MATCH_CHARS, MAX_LIMIT, MAX_REPLY_CHARS, MIN_OUTPUT_CHARS } from './limits'
 
-export type ProfileId = 'a' | 'b'
 export type StubFields = { size: number; tool: string; head: string; id: string }
 export type ForkRow = { number: number; kind: string; size: number; label: string }
 export type NoteFields = { id: string; note: string }
@@ -11,7 +10,7 @@ export type UnitKinds = { step: string; openStep: string; user: string; note: st
 // The keys of the JSON object the fork answers with.
 export type ReplyKeys = { cuts: string; from: string; to: string; note: string; hide: string; state: string }
 
-// The names of the recall tool's input fields; a profile's schema, parser and hints all use its own.
+// The names of the recall tool's input fields: the schema, the parser and the hints all read them from here.
 export type RecallFields = { id: string; pattern: string; offset: string; limit: string; charOffset: string }
 
 // The error texts of the recall tool: the model reads them as the tool's answer.
@@ -29,10 +28,8 @@ export type RecallErrors = {
   failed: (detail: string) => string
 }
 
-// Every string the model reads. Profile a and profile b use different wording in all of them, field names included,
-// and mean the same. The tool names are literals in register.ts.
-export type Profile = {
-  id: ProfileId
+// Every string the model reads. The tool names are literals in register.ts.
+export type Texts = {
   fields: RecallFields
   keepField: string
   recallDescription: string
@@ -83,22 +80,19 @@ function buildRecallSchema(fields: RecallFields, text: { id: string; pattern: st
   return { type: 'object', properties, required: [fields.id] }
 }
 
-const FIELDS_A: RecallFields = { id: 'id', pattern: 'pattern', offset: 'offset', limit: 'limit', charOffset: 'char_offset' }
-const FIELDS_B: RecallFields = { id: 'key', pattern: 'match', offset: 'from', limit: 'count', charOffset: 'start_char' }
+const FIELDS: RecallFields = { id: 'id', pattern: 'pattern', offset: 'offset', limit: 'limit', charOffset: 'char_offset' }
 
-const STATE_HEADER_A = "[Where the work stands, written by the assistant at compaction; these are not the user's words.]"
-const STATE_HEADER_B = '[Status right now, jotted by the model for itself while history was folded. Not a message from a person.]'
+const STATE_HEADER = "[Where the work stands, written by the assistant at compaction; these are not the user's words.]"
 
-const PROFILE_A: Profile = {
-  id: 'a',
-  fields: FIELDS_A,
+export const TEXTS: Texts = {
+  fields: FIELDS,
   keepField: 'keep',
   recallDescription: [
     'Returns the original text of a tool output hidden at compaction (a result that starts with "[Output hidden at compaction"), or of the work a note condensed (a note that starts with "[Condensed by the assistant").',
     `Pass its id; lines are numbered from 1. Without pattern or offset it returns the first ${DEFAULT_LIMIT} lines and the line count.`,
     `A reply holds at most ${MAX_REPLY_CHARS} chars and its last line says how to read on. With pattern, a matching line shows ${MATCH_CHARS} chars around the match.`,
   ].join(' '),
-  recallInputSchema: buildRecallSchema(FIELDS_A, {
+  recallInputSchema: buildRecallSchema(FIELDS, {
     id: 'The id from the hidden-output message or from a note.',
     pattern: 'A JavaScript regular expression; only matching lines come back.',
     offset: 'First line to read or search from, 1-based.',
@@ -119,8 +113,8 @@ const PROFILE_A: Profile = {
   replyKeys: { cuts: 'cuts', from: 'from', to: 'to', note: 'note', hide: 'hide', state: 'state' },
   notePattern: /^\[Condensed by the assistant: my own note about my earlier work, not the user's words\. Originals: recall id ([^\s.]+)\.\.([^\s.]+)\.\]\n/,
   buildNote: ({ id, note }) => `[Condensed by the assistant: my own note about my earlier work, not the user's words. Originals: recall id ${id}.]\n${note}`,
-  stateHeader: STATE_HEADER_A,
-  buildState: state => `${STATE_HEADER_A}\n${state}`,
+  stateHeader: STATE_HEADER,
+  buildState: state => `${STATE_HEADER}\n${state}`,
   textLabel: '[assistant]',
   buildCallLabel: tool => `[call ${tool}]`,
   buildResultLabel: (tool, isError) => `[${isError ? 'error' : 'result'} of ${tool}]`,
@@ -163,108 +157,27 @@ const PROFILE_A: Profile = {
   },
 }
 
-const PROFILE_B: Profile = {
-  id: 'b',
-  fields: FIELDS_B,
-  keepField: 'retain',
-  recallDescription: [
-    'Restores a tool output that was trimmed earlier (the result begins "[Trimmed output"), or the steps folded into a digest (it begins "[Self-summary").',
-    `Send the key printed there. Numbering starts at line 1. With no match or from you get the opening ${DEFAULT_LIMIT} lines plus the total.`,
-    `Each reply is capped at ${MAX_REPLY_CHARS} chars and ends with a continuation note. A match filters to the lines that fit it, each cut to a ${MATCH_CHARS}-char window on the first hit.`,
-  ].join(' '),
-  recallInputSchema: buildRecallSchema(FIELDS_B, {
-    id: 'Key printed in a trimmed result or a digest.',
-    pattern: 'JavaScript regex; lines that fit it are returned.',
-    offset: 'Starting line number, counting from 1.',
-    limit: `Line budget, ${DEFAULT_LIMIT} unless set; with match, hit budget, ${DEFAULT_MATCHES} unless set.`,
-    charOffset: 'No match: 0-based index of the first char to show within the from line, for paging through a very long line.',
-  }),
-  hideDescription:
-    'Schedules a fold of spent history for when the session goes idle: completed efforts and blind alleys shrink to digests you write, bulky old results are trimmed, and read_saved restores any of it. Costs one prompt-cache rebuild, so it pays off for a big context full of dead weight.',
-  hideInputSchema: { type: 'object', properties: { retain: { type: 'string', description: 'Text to keep verbatim.' } } },
-  queuedText: 'Scheduled; folding begins as soon as the session goes idle.',
-  subagentDeniedText: 'trim cannot be used from a subagent; call it in the top-level chat',
-  editingRefusedText: 'trim stays disabled until a new session starts, because the current login forbids this plugin to rewrite past turns.',
+// Sessions of earlier versions hold stubs, notes, state notes and context lines in this format: read, never written.
+const EARLIER_FORMAT = {
   stubPrefix: '[Trimmed output',
-  buildStub: ({ size, tool, head, id }) => `[Trimmed output from ${tool} "${head}", ${size} chars. read_saved key=${id} restores it.]`,
   contextLinePattern: /\n\[ctx \d+k\/\d+k\]$/,
-  buildContextLine: (tokens, window) => `[ctx ${kilo(tokens)}k/${kilo(window)}k]`,
-  kinds: { step: 'action', openStep: 'pinned', user: 'person', note: 'digest', state: 'status' },
-  replyKeys: { cuts: 'fold', from: 'begin', to: 'end', note: 'digest', hide: 'drop', state: 'status' },
   notePattern: /^\[Self-summary of completed steps\. I, the model, wrote this; no person typed it\. Full record: read_saved key=([^\s.]+)\.\.([^\s.]+)\.\]\n/,
-  buildNote: ({ id, note }) => `[Self-summary of completed steps. I, the model, wrote this; no person typed it. Full record: read_saved key=${id}.]\n${note}`,
-  stateHeader: STATE_HEADER_B,
-  buildState: state => `${STATE_HEADER_B}\n${state}`,
-  textLabel: '>> said',
-  buildCallLabel: tool => `>> ran ${tool} with`,
-  buildResultLabel: (tool, isError) => `<< ${tool} ${isError ? 'failed with' : 'returned'}`,
-  buildForkPrompt: (rows, guidance) =>
-    [
-      'History is being shrunk. Pick what survives verbatim and what turns into a brief digest written by you. Weigh this carefully.',
-      'Tools are off now. Output a single JSON value, no prose around it.',
-      'Entries in time order: #n kind, chars, gist.',
-      ...rows.map(row => `#${row.number} ${row.kind}, ${row.size}ch: ${row.label}`),
-      '',
-      'Fold away whatever is over and done: closed side jobs, blind alleys, tries that a later one replaced. Each digest records the attempt, its outcome and the reason, keeping every identifier, figure, file location and choice still relevant. Never fold what you are busy with. A person entry survives by itself; quoting it is pointless.',
-      '"fold" lists inclusive spans, each swapped for its "digest", which must come out smaller than the span. Every span covers some action or older digest and no pinned entry; spans stay disjoint. Folding an older digest merges it.',
-      `"drop" lists unfolded actions whose results beyond ${MIN_OUTPUT_CHARS} ch may be trimmed.`,
-      '"status": what you are after, which theory is unsettled and its grounds, what comes next.',
-      'Should too much remain, a full summary may replace everything.',
-      ...(guidance === undefined ? [] : [`Also keep: ${guidance}`]),
-      'Format: {"fold":[{"begin":4,"end":9,"digest":"..."}],"drop":[11],"status":"..."}',
-    ].join('\n'),
-  rangeFooter: (start, last, total, nextLine) =>
-    `[shown ${start}-${last} of ${total} lines. ${nextLine === undefined ? 'No more lines.' : `Continue with from=${nextLine}.`}]`,
-  partFooter: (line, from, to, length) => `[line ${line} cut at ${from}-${to - 1} of ${length} chars. Continue with from=${line} start_char=${to}.]`,
-  matchesFooter: (shown, count, start, end, nextOffset) =>
-    `[${shown}/${count} hits in lines ${start}-${end}.${nextOffset === undefined ? '' : ` More follow: use from=${nextOffset}, or tighten the match.`}]`,
-  buildPartLabel: (line, from) => `${line}@${from}`,
-  buildSpanLabel: (line, from, to, length) => `${line}@${from}-${to}/${length}`,
-  errors: {
-    idRequired: 'key is missing: give the one printed in a trimmed result or digest',
-    patternType: 'match has to be text',
-    wholeNumber: (field, minimum) => `${field} needs an integer, ${minimum} or more`,
-    partWithPattern: 'start_char pages through one line and cannot be combined with match',
-    offsetPastEnd: (offset, total) => `from ${offset} lies beyond the final line (${total} in all)`,
-    partPastEnd: (partStart, line, length) => `start_char ${partStart} lies beyond line ${line}, which has ${length} chars`,
-    badPattern: 'match does not compile as a JavaScript regex',
-    notFound: (id, scan) =>
-      `nothing saved under ${id}; searched ${scan === undefined ? 'the whole file' : `only ${scan.scannedMiB} MiB out of ${scan.totalMiB} MiB`}`,
-    noteNotFound: (id, scan) =>
-      `digest ${id} has no recoverable steps after reading ${scan === undefined ? 'every line on disk' : `just ${scan.scannedMiB} of ${scan.totalMiB} MiB`}`,
-    noTranscript: 'no transcript file exists for this session',
-    failed: detail => `read_saved error: ${detail}`,
-  },
+  stateHeader: '[Status right now, jotted by the model for itself while history was folded. Not a message from a person.]',
 }
 
-export const PROFILES: Record<ProfileId, Profile> = { a: PROFILE_A, b: PROFILE_B }
-export const DEFAULT_PROFILE_ID: ProfileId = 'a'
+const FORMATS = [TEXTS, EARLIER_FORMAT]
 
-// What recall must recognize in a transcript, whichever profile wrote it.
-export const ANY_CONTEXT_LINE_PATTERN = new RegExp(Object.values(PROFILES).map(profile => profile.contextLinePattern.source).join('|'))
+// What the mod must recognize in a transcript, whichever format wrote it.
+export const ANY_CONTEXT_LINE_PATTERN = new RegExp(FORMATS.map(format => format.contextLinePattern.source).join('|'))
 
 export function isStubText(text: string): boolean {
-  return Object.values(PROFILES).some(profile => text.startsWith(profile.stubPrefix))
+  return FORMATS.some(format => text.startsWith(format.stubPrefix))
 }
 
-// An account's profile may change under a session, so notes and state rows of either one are read.
 export function matchNote(text: string): RegExpExecArray | undefined {
-  return Object.values(PROFILES)
-    .map(profile => profile.notePattern.exec(text))
-    .find(match => match !== null)
+  return FORMATS.map(format => format.notePattern.exec(text)).find(match => match !== null)
 }
 
 export function isStateText(text: string): boolean {
-  return Object.values(PROFILES).some(profile => text.startsWith(`${profile.stateHeader}\n`))
-}
-
-// Set at session.start from the account; module state is fine for event hooks.
-let activeProfile: Profile = PROFILES[DEFAULT_PROFILE_ID]
-
-export function getProfile(): Profile {
-  return activeProfile
-}
-
-export function setProfile(profile: Profile): void {
-  activeProfile = profile
+  return FORMATS.some(format => text.startsWith(`${format.stateHeader}\n`))
 }
