@@ -164,10 +164,7 @@ class TestManagedInstall(ManagedCase):
 
         self.assertEqual((code, errors), (0, ""))
         self.assert_managed_works()
-        self.assertEqual(
-            self.world.read_json(self.world.layout.accounts_file),
-            {str(self.world.account_a): "a", str(self.world.account_b): "b"},
-        )
+        self.assertFalse((self.world.layout.data_directory / "accounts.json").exists())
         self.assertNotIn(
             "uninstall", [command[1] for command in self.runner.claude_calls]
         )
@@ -226,7 +223,13 @@ class TestManagedInstall(ManagedCase):
         self.assertEqual(code, 1)
         self.assertIn("State reached:", errors)
         command = shlex.join(
-            [sys.executable, "-m", "ctx_installer", "--managed", *self.assignments]
+            [
+                sys.executable,
+                "-m",
+                "ctx_installer",
+                "--managed",
+                *self.account_directories,
+            ]
         )
         self.assertIn(f"Run again: {command}", errors)
         self.assertEqual(self.world.read_data(), data)
@@ -548,20 +551,24 @@ class TestManagedInstall(ManagedCase):
         self.assertEqual(self.world.terminal.questions, [])
         self.assertEqual(self.runner.root_calls, [])
 
-    def test_both_spellings_of_an_account_key_leave_one(self) -> None:
-        a, b = str(self.world.account_a), str(self.world.account_b)
-        for stored in [{f"{a}/": "b", a: "a", b: "b"}, {a: "a", f"{a}/": "a", b: "b"}]:
-            with self.subTest(stored=stored):
-                self.world.write_json(self.world.layout.accounts_file, stored)
-                self.runner = FakeRunner(self.world)
+    def test_an_existing_accounts_file_is_left_as_it_is(self) -> None:
+        for content in [ManagedCase.ACCOUNTS_DATA, b"not json"]:
+            with self.subTest(content=content):
+                self.setUp()
+                accounts = self.world.layout.data_directory / "accounts.json"
+                accounts.parent.mkdir(parents=True)
+                accounts.write_bytes(content)
 
-                code, _, errors = self.run_installer("--managed")
+                for flags in ([], ["--managed"], ["--managed"]):
+                    code, _, errors = self.run_installer(*flags)
 
-                self.assertEqual((code, errors), (0, ""))
-                self.assertEqual(
-                    self.world.read_json(self.world.layout.accounts_file),
-                    {a: "a", b: "b"},
-                )
+                    self.assertEqual((code, errors), (0, ""))
+                    self.assertEqual(accounts.read_bytes(), content)
+                    # Claude Code relabels the record once the drop-in exists.
+                    if flags:
+                        self.world.write_records(
+                            {"ctx@claude-code-ctx": [{"scope": "managed"}]}
+                        )
 
 
 if __name__ == "__main__":

@@ -11,10 +11,13 @@ class TestContextInstaller(unittest.TestCase):
         self.world = InstallWorld()
         self.addCleanup(self.world.cleanup)
         self.runner = FakeRunner(self.world)
-        self.assignments = [f"a={self.world.account_a}", f"b={self.world.account_b}"]
+        self.account_directories = [
+            str(self.world.account_a),
+            str(self.world.account_b),
+        ]
 
     def install(self) -> tuple[int, str, str]:
-        return self.world.run(self.assignments, self.runner)
+        return self.world.run(self.account_directories, self.runner)
 
     def read_manifest_source(self) -> str:
         manifest = self.world.read_json(self.world.layout.manifest_file)
@@ -25,10 +28,11 @@ class TestContextInstaller(unittest.TestCase):
 
         self.assertEqual((code, errors), (0, ""))
         self.assertIn("ctx 1.2.3 installed from 0123456.", output)
-        self.assertEqual(
-            self.world.read_json(self.world.layout.accounts_file),
-            {str(self.world.account_a): "a", str(self.world.account_b): "b"},
+        self.assertIn(
+            f"Accounts:\n  {self.world.account_a}\n  {self.world.account_b}\n",
+            output,
         )
+        self.assertFalse((self.world.layout.data_directory / "accounts.json").exists())
         stage_name = self.read_manifest_source()[2:]
         self.assertEqual(self.world.list_stages(), [stage_name])
         self.assertTrue(
@@ -116,49 +120,60 @@ class TestContextInstaller(unittest.TestCase):
         self.assertIn("differs from commit 0123456", errors)
         self.assertEqual(self.world.list_stages(), [self.read_manifest_source()[2:]])
 
-    def test_symlinked_account_directory_is_rejected(self) -> None:
-        link = self.world.root / "link-a"
-        link.symlink_to(self.world.account_a)
+    def test_a_hundred_accounts_are_installed_and_upgraded(self) -> None:
+        directories = [
+            str(self.world.make_account(f"account-{number:03}"))
+            for number in range(100)
+        ]
+        listing = "".join(f"  {directory}\n" for directory in directories)
+        for version in ["1.2.3", "1.2.4"]:
+            with self.subTest(version=version):
+                self.world.set_version(version)
 
-        code, _, errors = self.world.run([f"a={link}"], self.runner)
+                code, output, errors = self.world.run(directories, self.runner)
+
+                self.assertEqual((code, errors), (0, ""))
+                self.assertIn(f"Accounts:\n{listing}ctx {version} installed", output)
+
+    def test_a_symlinked_account_directory_is_accepted(self) -> None:
+        for flags in ([], ["--managed"]):
+            with self.subTest(flags=flags):
+                self.setUp()
+                link = self.world.root / "link-a"
+                link.symlink_to(self.world.account_a)
+
+                code, output, errors = self.world.run(
+                    [*flags, str(link), str(self.world.account_b)], self.runner
+                )
+
+                self.assertEqual((code, errors), (0, ""))
+                self.assertIn(f"Accounts:\n  {link}\n", output)
+                self.assertEqual(
+                    {
+                        environment["CLAUDE_CONFIG_DIR"]
+                        for environment in self.runner.claude_environments
+                    },
+                    {str(link)},
+                )
+
+    def test_duplicate_directory_is_rejected(self) -> None:
+        account = str(self.world.account_a)
+        link = self.world.root / "link-a"
+        link.symlink_to(account)
+        for second in [account, f"{account}/", str(link)]:
+            with self.subTest(second=second):
+                code, _, errors = self.world.run([account, second], self.runner)
+
+                self.assertEqual(code, 2)
+                self.assertIn("Directory given twice", errors)
+                self.assertEqual(self.runner.git_calls, [])
+
+    def test_a_profile_assignment_is_rejected(self) -> None:
+        code, _, errors = self.world.run([f"a={self.world.account_a}"], self.runner)
 
         self.assertEqual(code, 2)
         self.assertIn("Usage:", errors)
         self.assertEqual(self.runner.git_calls, [])
-
-    def test_repeated_profile_is_rejected(self) -> None:
-        code, _, _ = self.world.run(
-            [f"a={self.world.account_a}", f"a={self.world.account_b}"], self.runner
-        )
-
-        self.assertEqual(code, 2)
-        self.assertEqual(self.runner.git_calls, [])
-
-    def test_duplicate_directory_is_rejected(self) -> None:
-        code, _, _ = self.world.run(
-            [f"a={self.world.account_a}", f"b={self.world.account_a}/"], self.runner
-        )
-
-        self.assertEqual(code, 2)
-
-    def test_concatenated_accounts_file_is_rejected(self) -> None:
-        self.world.layout.accounts_file.parent.mkdir(parents=True)
-        self.world.layout.accounts_file.write_text('{"x": "a"}{"y": "b"}')
-
-        code, _, errors = self.install()
-
-        self.assertEqual(code, 1)
-        self.assertIn("accounts.json is not exactly one JSON object", errors)
-        self.assertEqual(self.world.list_stages(), [])
-
-    def test_garbage_accounts_file_is_rejected(self) -> None:
-        self.world.layout.accounts_file.parent.mkdir(parents=True)
-        self.world.layout.accounts_file.write_text("not json")
-
-        code, _, _ = self.install()
-
-        self.assertEqual(code, 1)
-        self.assertEqual(self.runner.claude_calls, [])
 
     def test_null_plugins_in_installed_index_is_rejected(self) -> None:
         self.world.write_json(
@@ -333,26 +348,6 @@ class TestContextInstaller(unittest.TestCase):
         stage_name = self.read_manifest_source()[2:]
         self.assertEqual(self.world.list_stages(), [stage_name])
 
-    def test_stale_trailing_slash_key_is_replaced(self) -> None:
-        stale = f"{self.world.account_a}/"
-        self.world.write_json(
-            self.world.layout.accounts_file, {stale: "b", "/other/account": "a"}
-        )
-
-        code, output, _ = self.install()
-
-        self.assertEqual(code, 0)
-        self.assertEqual(
-            self.world.read_json(self.world.layout.accounts_file),
-            {
-                "/other/account": "a",
-                str(self.world.account_a): "a",
-                str(self.world.account_b): "b",
-            },
-        )
-        self.assertIn(f"  {self.world.account_a} -> a", output)
-        self.assertNotIn("/other/account", output)
-
     def test_account_not_sharing_settings_stops(self) -> None:
         settings = Path(self.world.account_b / "settings.json")
         settings.unlink()
@@ -437,7 +432,7 @@ class TestContextInstaller(unittest.TestCase):
 
     def test_relative_claude_is_launched_by_its_absolute_path(self) -> None:
         code, _, _ = self.world.run(
-            [*self.assignments, "--claude", "./bin/claude"], self.runner, {}
+            [*self.account_directories, "--claude", "./bin/claude"], self.runner, {}
         )
 
         self.assertEqual(code, 0)
@@ -445,27 +440,27 @@ class TestContextInstaller(unittest.TestCase):
 
     def test_claude_directory_stops(self) -> None:
         code, _, errors = self.world.run(
-            [*self.assignments, "--claude", str(self.world.home)], self.runner
+            [*self.account_directories, "--claude", str(self.world.home)], self.runner
         )
 
         self.assertEqual(code, 1)
         self.assertIn("Claude binary is not executable", errors)
 
-    def test_non_finite_accounts_file_stops_before_any_change(self) -> None:
-        self.world.layout.accounts_file.parent.mkdir(parents=True)
+    def test_non_finite_index_stops_before_any_change(self) -> None:
         for text in ['{"x": 1e999}', '{"x": NaN}', '{"x": -Infinity}']:
             with self.subTest(text=text):
-                self.world.layout.accounts_file.write_text(text)
+                self.world.layout.known_file.write_text(text)
 
                 code, _, errors = self.install()
 
                 self.assertEqual(code, 1)
-                self.assertIn("accounts.json", errors)
+                self.assertIn("known_marketplaces.json", errors)
+                self.assertIn("finite JSON value", errors)
                 self.assertNotIn("Traceback", errors)
                 self.assertTrue(errors.endswith("Stop.\n"))
                 self.assertEqual(self.runner.claude_calls, [])
                 self.assertEqual(self.world.list_stages(), [])
-                self.assertEqual(self.world.layout.accounts_file.read_text(), text)
+                self.assertEqual(self.world.layout.known_file.read_text(), text)
 
     def test_two_entries_in_installed_index_stop_the_install(self) -> None:
         self.world.write_json(
@@ -513,7 +508,7 @@ class TestContextInstaller(unittest.TestCase):
                 runner.enabled_plugins = enabled
 
                 code, _, errors = world.run(
-                    [f"a={world.account_a}", f"b={world.account_b}"], runner
+                    [str(world.account_a), str(world.account_b)], runner
                 )
 
                 self.assertEqual(code, 1)
@@ -584,7 +579,7 @@ class TestContextInstaller(unittest.TestCase):
         self.world.claude.chmod(0o644)
 
         code, _, errors = self.world.run(
-            [*self.assignments, "--claude", str(self.world.claude)], self.runner
+            [*self.account_directories, "--claude", str(self.world.claude)], self.runner
         )
 
         self.assertEqual(code, 1)

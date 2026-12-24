@@ -1,12 +1,12 @@
 import type { On, SessionContextUsage } from 'claude-code'
-import { getProfile } from './profiles'
+import { TEXTS } from './texts'
 
 type Block = { type: string; content?: unknown; [field: string]: unknown }
 
 function buildContextLine(context: SessionContextUsage): string | undefined {
   if (context.tokens === undefined || !(context.window > 0)) return undefined
 
-  return getProfile().buildContextLine(context.tokens, context.window)
+  return TEXTS.buildContextLine(context.tokens, context.window)
 }
 
 function addLine(block: Block, line: string): Block {

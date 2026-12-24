@@ -13,10 +13,9 @@ from ctx_installer.managed_installer import ManagedInstaller
 from ctx_installer.managed_site import ManagedSite
 from ctx_installer.plugin_source import PluginSource
 from ctx_installer.records import (
-    AccountEntry,
     InstallLayout,
-    InstallResult,
     ManagedLayout,
+    PluginRelease,
 )
 from ctx_installer.run_lock import RunLock
 from ctx_installer.runner import CommandRunner
@@ -50,13 +49,12 @@ class InstallerCommand:
         arguments = InstallerArguments(prog="python -m ctx_installer").parse_args(argv)
         try:
             mode = self._get_mode(arguments)
-            accounts = AccountParser.parse(arguments.assignments)
+            account_directories = AccountParser.parse(arguments.account_directories)
         except UsageError as error:
             usage = (
                 "Usage: python -m ctx_installer [--managed | --unmanaged] "
-                "[--claude PATH] a=<account dir> [b=<account dir>]\n"
-                "Each argument is <profile>=<physical absolute account config dir>; "
-                "the profile is a or b, each at most once.\n"
+                "[--claude PATH] <account dir>...\n"
+                "Each argument is the absolute config dir of one account.\n"
                 "--claude gives the claude binary; default: claude on PATH."
             )
             print(f"{error}\n{usage}", file=sys.stderr)
@@ -64,10 +62,10 @@ class InstallerCommand:
         layout = InstallLayout.from_home(self.home)
         try:
             with RunLock(layout.lock_file):
-                result = self._install(
+                release = self._install(
                     mode=mode,
                     layout=layout,
-                    accounts=accounts,
+                    account_directories=account_directories,
                     claude_path=arguments.claude,
                 )
         except InterruptedRunError as error:
@@ -80,14 +78,14 @@ class InstallerCommand:
                 f"{self._describe(error.reason)} Stop.",
                 f"State reached: {error.state}.",
                 *error.notes,
-                f"Run again: {shlex.join([*command, *arguments.assignments])}",
+                f"Run again: {shlex.join([*command, *arguments.account_directories])}",
             ]
             print("\n".join(lines), file=sys.stderr)
             return 1
         except (InstallerError, OSError) as error:
             print(f"{self._describe(error)} Stop.", file=sys.stderr)
             return 1
-        self._print_result(mode, result)
+        self._print_result(mode, release, account_directories)
         return 0
 
     @classmethod
@@ -104,9 +102,9 @@ class InstallerCommand:
         self,
         mode: InstallMode,
         layout: InstallLayout,
-        accounts: list[AccountEntry],
+        account_directories: list[str],
         claude_path: str,
-    ) -> InstallResult:
+    ) -> PluginRelease:
         source = PluginSource(runner=self.runner, repository=self.repository)
         site = ManagedSite(layout=self.managed_layout, runner=self.runner)
         if mode is InstallMode.PERSONAL and site.drop_in.is_present:
@@ -121,12 +119,15 @@ class InstallerCommand:
             path=ClaudeClient.resolve_path(
                 claude_path, self.environment, self.working_directory
             ),
-            accounts=accounts,
+            account_directories=account_directories,
             layout=layout,
         )
         if mode is InstallMode.PERSONAL:
             return ContextInstaller(
-                layout=layout, accounts=accounts, source=source, claude=claude
+                layout=layout,
+                account_directories=account_directories,
+                source=source,
+                claude=claude,
             ).install()
         installers = {
             InstallMode.MANAGED: ManagedInstaller,
@@ -134,7 +135,7 @@ class InstallerCommand:
         }
         return installers[mode](
             layout=layout,
-            accounts=accounts,
+            account_directories=account_directories,
             source=source,
             claude=claude,
             site=site,
@@ -142,12 +143,14 @@ class InstallerCommand:
         ).install()
 
     @classmethod
-    def _print_result(cls, mode: InstallMode, result: InstallResult) -> None:
-        print("Account mapping:")
-        print("\n".join(result.mapping_lines))
+    def _print_result(
+        cls, mode: InstallMode, release: PluginRelease, account_directories: list[str]
+    ) -> None:
+        print("Accounts:")
+        print("\n".join(f"  {directory}" for directory in account_directories))
         installed = (
-            f"{PluginIdentity.PLUGIN_NAME} {result.release.version} installed from "
-            f"{result.release.short_commit}"
+            f"{PluginIdentity.PLUGIN_NAME} {release.version} installed from "
+            f"{release.short_commit}"
         )
         check = "check /plugin in a fresh session of each account."
         if mode is InstallMode.PERSONAL:

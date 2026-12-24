@@ -1,6 +1,6 @@
 import type { SessionMessage } from 'claude-code'
 import { MIN_OUTPUT_CHARS } from './limits'
-import { isStateText, matchNote } from './profiles'
+import { isStateText, matchNote } from './texts'
 
 const INPUT_HEAD_CHARS = 120
 const LIST_HEAD_CHARS = 80

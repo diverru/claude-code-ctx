@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { getProfile } from './profiles'
+import { TEXTS } from './texts'
 
 export const MAX_SCAN_BYTES = 512 * 1024 * 1024
 const READ_CHUNK_BYTES = 4 * 1024 * 1024
@@ -24,7 +24,7 @@ export async function statTranscript($: EngineInterface, path: string): Promise<
 
 export async function getSessionTranscript($: EngineInterface): Promise<TranscriptFile> {
   const { transcriptPath } = await $.session.info()
-  if (transcriptPath === '') throw new TranscriptError(getProfile().errors.noTranscript)
+  if (transcriptPath === '') throw new TranscriptError(TEXTS.errors.noTranscript)
 
   return statTranscript($, transcriptPath)
 }

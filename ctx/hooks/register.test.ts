@@ -1,10 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 import { readLastReplyCalls } from './pending'
-import { PROFILES } from './profiles'
 import { register } from './register'
 import { countChars } from './steps'
-import { ACCOUNT_DIRECTORY, DATA_DIRECTORY, engine, SESSION_ID, startSession } from './test-support'
+import { DATA_DIRECTORY, engine, SESSION_ID, startSession } from './test-support'
 import { evaluateCompaction } from './cost'
+import { TEXTS } from './texts'
 
 const WINDOW = 200_000
 const BIG = 'x'.repeat(5000)
@@ -34,7 +34,7 @@ const openHistory = (...sizes: string[]) => [
 ]
 const history = (...sizes: string[]) => [...openHistory(...sizes), done]
 
-type Setup = { transcript?: string; reply?: unknown; window?: number; compactionWindow?: number; usageFails?: boolean; tokens?: number; totalTokens?: number; transcriptPath?: string; transcriptSize?: number; trigger?: 'manual' | 'auto' | 'plugin' | 'precompute'; agentId?: string; instructions?: string; messages?: readonly unknown[]; profile?: 'a' | 'b'; nextFails?: boolean; nextResult?: unknown; missCauses?: string[]; forkDelay?: number }
+type Setup = { transcript?: string; reply?: unknown; window?: number; compactionWindow?: number; usageFails?: boolean; tokens?: number; totalTokens?: number; transcriptPath?: string; transcriptSize?: number; trigger?: 'manual' | 'auto' | 'plugin' | 'precompute'; agentId?: string; instructions?: string; messages?: readonly unknown[]; nextFails?: boolean; nextResult?: unknown; missCauses?: string[]; forkDelay?: number }
 
 // Stands for the engine beneath the plugin and records what reached each seam.
 function stand(on: any, setup: Setup) {
@@ -42,7 +42,6 @@ function stand(on: any, setup: Setup) {
   const transcriptPath = setup.transcriptPath ?? '/t/session.jsonl'
   files.put(transcriptPath, setup.transcript ?? '')
   files.sizes.set(transcriptPath, setup.transcriptSize ?? 1024)
-  if (setup.profile !== undefined) files.put(`${DATA_DIRECTORY}/accounts.json`, JSON.stringify({ [ACCOUNT_DIRECTORY]: setup.profile }))
   const seen = {
     forks: [] as string[],
     nexts: [] as any[],
@@ -102,7 +101,7 @@ function stand(on: any, setup: Setup) {
   return seen
 }
 
-// The session starts first, as in the engine: the plugin picks its profile from the account. Start-up log lines are dropped.
+// The session starts first, as in the engine. Start-up log lines are dropped.
 async function begin($: any, on: any, setup: Setup) {
   const seen = stand(on, setup)
   const started = await startSession($, on)
@@ -134,7 +133,7 @@ const cut = (from: number, to: number, note = 'tried it, it failed') => ({ from,
 const HIDE_1 = decide({ hide: [2] })
 const KEEP = decide({})
 // Hiding one of the 5000 character outputs saves this much, less the state note.
-const SAVED = 4907 - PROFILES.a.buildState('s').length
+const SAVED = 4907 - TEXTS.buildState('s').length
 const SAVED_LINE = `condensed the history, Claude's own summary was not used: cut 0 steps into 0 notes and hid 1 tool outputs, saved ${SAVED} chars`
 const NOTHING_LINE = 'nothing to condense, the ordinary compaction runs'
 // HIDE_1 frees only a twentieth of it.
@@ -151,7 +150,7 @@ test('auto: hides the chosen outputs and returns its own messages without next',
   expect(seen.nexts).toHaveLength(0)
   expect(out.messages).toHaveLength(input.messages.length + 1)
   // The state note stands before the pending response.
-  expect(out.messages.at(-2)).toEqual({ role: 'user', text: PROFILES.a.buildState('s'), toolUses: [] })
+  expect(out.messages.at(-2)).toEqual({ role: 'user', text: TEXTS.buildState('s'), toolUses: [] })
   expect(out.messages.at(-1)).toEqual(done)
   expect(stubOf(out.messages, 't1')).toBe(
     '[Output hidden at compaction: 5000 chars from Bash "cmd 1". Read it back with recall, id t1.]',
@@ -315,7 +314,7 @@ test('the pending response is neither offered nor touched', async ($, on) => {
   expect(seen.forks[0]).toContain('2 | step | 5019 chars | Bash "cmd 1"')
   expect(seen.forks[0]).not.toContain('cmd 2')
   expect(out.messages.slice(-2)).toEqual(messages.slice(3))
-  expect(out.messages.at(-3).text).toBe(PROFILES.a.buildState('s'))
+  expect(out.messages.at(-3).text).toBe(TEXTS.buildState('s'))
 })
 
 test('a number past the last read unit is refused: the pending step has none', async ($, on) => {
@@ -816,11 +815,11 @@ const BODY = 'a'.repeat(3000)
 const step = (id: string) => [call(id, 'Bash', { command: `cmd ${id}` }), result(id, BODY)]
 const say = (text: string) => ({ role: 'assistant', text, toolUses: [], handle: `h-${text}` }) as const
 const noteRow = (first: string, last: string, note = 'an earlier attempt') =>
-  ({ role: 'user', text: PROFILES.a.buildNote({ id: `${first}..${last}`, note }), toolUses: [], handle: `h-note-${first}` }) as const
-const stateRow = (state: string) => ({ role: 'user', text: PROFILES.a.buildState(state), toolUses: [], handle: `h-state-${state}` }) as const
+  ({ role: 'user', text: TEXTS.buildNote({ id: `${first}..${last}`, note }), toolUses: [], handle: `h-note-${first}` }) as const
+const stateRow = (state: string) => ({ role: 'user', text: TEXTS.buildState(state), toolUses: [], handle: `h-state-${state}` }) as const
 const built = (text: string) => ({ role: 'user', text, toolUses: [] })
-const noteOf = (id: string, note = 'tried it, it failed') => built(PROFILES.a.buildNote({ id, note }))
-const STATE = built(PROFILES.a.buildState('s'))
+const noteOf = (id: string, note = 'tried it, it failed') => built(TEXTS.buildNote({ id, note }))
+const STATE = built(TEXTS.buildState('s'))
 
 test('cuts: a dead end is replaced by a note, the user words inside the range stay where they are', async ($, on) => {
   const messages = [user('start'), ...step('t1'), user('no, try the other way'), ...step('t2'), ...step('t3'), done]
@@ -892,10 +891,20 @@ test('cuts: the state note stands before the pending response and a prompt after
   expect(out.messages).toEqual([messages[0], noteOf('t1..t1'), STATE, done, messages[4]])
 })
 
-test('cuts: a note and a state note written under the other profile are read as such', async ($, on) => {
-  const otherNote = { role: 'user', text: PROFILES.b.buildNote({ id: 't1..t2', note: 'an earlier attempt' }), toolUses: [], handle: 'h-note' } as const
-  const otherState = { role: 'user', text: PROFILES.b.buildState('old'), toolUses: [], handle: 'h-state' } as const
-  const messages = [user('start'), otherNote, otherState, ...step('t3'), done]
+test('cuts: a note and a state note of an earlier format are read as such', async ($, on) => {
+  const earlierNote = {
+    role: 'user',
+    text: '[Self-summary of completed steps. I, the model, wrote this; no person typed it. Full record: read_saved key=t1..t2.]\nan earlier attempt',
+    toolUses: [],
+    handle: 'h-note',
+  } as const
+  const earlierState = {
+    role: 'user',
+    text: '[Status right now, jotted by the model for itself while history was folded. Not a message from a person.]\nold',
+    toolUses: [],
+    handle: 'h-state',
+  } as const
+  const messages = [user('start'), earlierNote, earlierState, ...step('t3'), done]
   const { out, seen } = await run($, on, { reply: decide({ cuts: [cut(2, 4)] }), messages })
 
   expect(seen.forks[0]).toContain('2 | note | ')
@@ -915,8 +924,8 @@ test('cuts: a user row that only begins like a header survives, before the pendi
 })
 
 test('cuts: a row with tool results is never taken for a state or a note', async ($, on) => {
-  const likeState = { ...result('t1', 'ok'), text: PROFILES.a.buildState('pasted') }
-  const likeNote = { ...result('t2', 'ok'), text: PROFILES.a.buildNote({ id: 't8..t9', note: 'pasted' }) }
+  const likeState = { ...result('t1', 'ok'), text: TEXTS.buildState('pasted') }
+  const likeNote = { ...result('t2', 'ok'), text: TEXTS.buildNote({ id: 't8..t9', note: 'pasted' }) }
   const messages = [user('start'), call('t1', 'Bash', { command: 'a' }), likeState, call('t2', 'Bash', { command: 'b' }), likeNote, ...step('t3'), done]
   const { out, seen } = await run($, on, { reply: decide({ cuts: [cut(6, 6)] }), messages })
 
@@ -1149,7 +1158,7 @@ for (const [name, messages, steps] of HISTORIES) {
       const others = steps.map(([other]) => other).filter(other => other !== number)
       const { out, seen } = await run($, on, { reply: decide({ cuts: [cut(number, number)], hide: others }), messages })
       const offered = [...(seen.forks[0] ?? '').matchAll(/^(\d+) \| (step|fixed step) \|/gm)].map(row => [Number(row[1]), row[2]])
-      const notes = (out.messages ?? []).filter((message: { text: string }) => PROFILES.a.notePattern.test(message.text))
+      const notes = (out.messages ?? []).filter((message: { text: string }) => TEXTS.notePattern.test(message.text))
       const cuts = kind === 'step' ? 1 : 0
 
       expect(offered).toEqual(steps.map(step => [...step]))
@@ -1196,36 +1205,6 @@ test('the own request whose edit saves nothing is skipped with a log line', asyn
   expect(seen.nexts).toHaveLength(0)
   expect(seen.logs).toEqual([NO_SAVING])
   expect(compactionLines(seen.files)[0].outcome).toBe('fallback:no-saving')
-})
-
-// The profile is set at session start and stays for the rest of the file: these tests go last.
-const FOLD_REPLY = answer('{"fold":[{"begin":2,"end":2,"digest":"tried it"}],"drop":[3],"status":"s"}')
-
-test('profile b: the list, the note, the stub and the state note are b\'s', async ($, on) => {
-  const { out, seen } = await run($, on, { reply: FOLD_REPLY, profile: 'b' })
-
-  expect(seen.forks[0]).toContain('#2 action, 5019ch: Bash "cmd 1"')
-  expect(seen.forks[0]).not.toContain('recall')
-  expect(out.messages[1]).toEqual(built(PROFILES.b.buildNote({ id: 't1..t1', note: 'tried it' })))
-  expect(stubOf(out.messages, 't2')).toBe('[Trimmed output from Bash "cmd 2", 5000 chars. read_saved key=t2 restores it.]')
-  expect(out.messages.at(-2)).toEqual(built(PROFILES.b.buildState('s')))
-  expect(compactionLines(seen.files)[0]).toMatchObject({ outcome: 'stands', cuts: 1, cutSteps: 1, hidden: 1 })
-})
-
-test('profile b: a reply with the other profile\'s keys is a bad reply', async ($, on) => {
-  const { seen } = await run($, on, { reply: HIDE_1, profile: 'b' })
-
-  expect(compactionLines(seen.files)[0].outcome).toBe('fallback:bad-reply')
-})
-
-test('profile b: the trim tool queues and answers in b\'s words', async ($, on) => {
-  const { seen } = await begin($, on, { reply: FOLD_REPLY, profile: 'b' })
-
-  const answered = await ($ as any).tool.call({ tool: 'mcp__ctx__trim', retain: 'the plan' })
-  await $.session.state({ status: 'idle' })
-
-  expect(answered.result).toBe('Scheduled; folding begins as soon as the session goes idle.')
-  expect(seen.forks[0]).toContain('Also keep: the plan')
 })
 
 // Turns around real compactions: each step takes the next request of `counts`, written to an hour-long cache. The causes

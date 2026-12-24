@@ -1,5 +1,4 @@
 import { expect, test } from 'claude-code/testing'
-import { ACCOUNT_DIRECTORY, DATA_DIRECTORY, engine, startSession } from './test-support'
 
 const LINE = '[context: 95k of 200k tokens]'
 
@@ -63,14 +62,4 @@ test('context line: a result of images only is left as it is', async ($, on) => 
   const out = await append($, [image])
 
   expect(out.message.content[0].content).toEqual([image])
-})
-
-// The profile is set at session start and stays for the rest of the file: this test goes last.
-test('context line: an account on profile b gets the b format', async ($, on) => {
-  engine(on).put(`${DATA_DIRECTORY}/accounts.json`, JSON.stringify({ [ACCOUNT_DIRECTORY]: 'b' }))
-  usage(on, { window: 200_000, tokens: 95_000 })
-  await startSession($, on)
-  const out = await append($, 'output')
-
-  expect(out.message.content[0].content).toBe('output\n[ctx 95k/200k]')
 })

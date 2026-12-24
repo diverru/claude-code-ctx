@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { ANY_CONTEXT_LINE_PATTERN, getProfile } from './profiles'
+import { ANY_CONTEXT_LINE_PATTERN, TEXTS } from './texts'
 import { scanTranscriptLines, type TranscriptFile } from './transcript'
 
 // The conversation rows kept while the first call is looked for: its step's own text rows stand right before it.
@@ -152,21 +152,20 @@ class Replay {
   }
 
   private addAssistantBlock(block: Block, replyId: string | undefined): void {
-    const profile = getProfile()
     if (block.type === 'text' && typeof block.text === 'string') {
       const key = getTextKey(replyId, block.text)
       // The reply of the first call also wrote the rows before it, so its earlier texts are marked one by one.
       const isEarlierReply = replyId !== this.firstReplyId && replyId !== undefined && this.earlierIds.has(replyId)
       if (isEarlierReply || (replyId !== undefined && this.replyTexts.has(key))) return
       this.replyTexts.add(key)
-      this.parts.push(profile.textLabel, block.text)
+      this.parts.push(TEXTS.textLabel, block.text)
       return
     }
     if (block.type !== 'tool_use' || block.id === undefined || this.tools.has(block.id) || this.earlierIds.has(block.id)) return
 
     const tool = block.name ?? ''
     this.tools.set(block.id, tool)
-    this.parts.push(profile.buildCallLabel(tool), formatInput(block.input ?? {}))
+    this.parts.push(TEXTS.buildCallLabel(tool), formatInput(block.input ?? {}))
   }
 
   private addResultBlock(block: Block): void {
@@ -176,7 +175,7 @@ class Replay {
     if (tool === undefined || this.answered.has(id)) return
 
     this.answered.add(id)
-    this.parts.push(getProfile().buildResultLabel(tool, block.is_error === true), getBlockText(block).replace(ANY_CONTEXT_LINE_PATTERN, ''))
+    this.parts.push(TEXTS.buildResultLabel(tool, block.is_error === true), getBlockText(block).replace(ANY_CONTEXT_LINE_PATTERN, ''))
     if (id === this.last) this.isLastAnswered = true
   }
 }

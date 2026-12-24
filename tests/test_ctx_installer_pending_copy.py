@@ -63,7 +63,7 @@ class TestInstallerAfterADeadRun(DeadRunCase):
                 data = self.die_in("--managed")
 
                 code, _, errors = self.world.run(
-                    [*mode, *self.assignments], self.runner, {}
+                    [*mode, *self.account_directories], self.runner, {}
                 )
 
                 self.assertEqual(code, 1)
@@ -90,7 +90,7 @@ class TestInstallerAfterADeadRun(DeadRunCase):
 
     def test_a_restore_that_fails_stays_pending(self) -> None:
         data = self.die_in("--managed")
-        blocker = self.world.layout.accounts_file
+        blocker = self.world.layout.data_directory / "accounts.json"
         blocker.mkdir(parents=True)
 
         code, _, errors = self.run_installer()
@@ -127,7 +127,13 @@ class TestInterruptedRestore(DeadRunCase):
                 self.assertIn("still pending", errors)
                 self.assertIn(str(copy), errors)
                 command = shlex.join(
-                    [sys.executable, "-m", "ctx_installer", *mode, *self.assignments]
+                    [
+                        sys.executable,
+                        "-m",
+                        "ctx_installer",
+                        *mode,
+                        *self.account_directories,
+                    ]
                 )
                 self.assertIn(f"Run again: {command}", errors)
                 self.assertEqual(self.runner.claude_calls, [])
@@ -151,7 +157,9 @@ class TestTwoRuns(ManagedCase):
 
         def run_second(command: list[str] | None = None) -> None:
             if not results:
-                results.append(self.world.run([*second, *self.assignments], other))
+                results.append(
+                    self.world.run([*second, *self.account_directories], other)
+                )
 
         if first:
             self.world.terminal.on_question = run_second

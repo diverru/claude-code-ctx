@@ -1,6 +1,6 @@
 import type { SessionMessage } from 'claude-code'
-import type { Profile } from './profiles'
 import { countChars, type Output, type Unit } from './steps'
+import { TEXTS } from './texts'
 
 type Cut = { from: number; to: number; note: string }
 type Reply = { cuts: Cut[]; hide: number[]; state: string }
@@ -36,22 +36,17 @@ function readJson(text: string): unknown {
   }
 }
 
-export function parseReply(text: string, profile: Profile): Reply {
+export function parseReply(text: string): Reply {
   const parsed = readJson(text)
   if (!isRecord(parsed)) throw badReply()
 
-  const keys = profile.replyKeys
-  const cuts = parsed[keys.cuts]
-  const hide = parsed[keys.hide]
-  const state = parsed[keys.state]
+  const { cuts, hide, state } = parsed
   if (!Array.isArray(cuts) || !Array.isArray(hide) || typeof state !== 'string' || !hide.every(Number.isInteger)) throw badReply()
 
   return {
     cuts: cuts.map(cut => {
       if (!isRecord(cut)) throw badReply()
-      const from = cut[keys.from]
-      const to = cut[keys.to]
-      const note = cut[keys.note]
+      const { from, to, note } = cut
       if (!Number.isInteger(from) || !Number.isInteger(to) || typeof note !== 'string') throw badReply()
 
       return { from: from as number, to: to as number, note }
@@ -74,7 +69,7 @@ function validateNumbers(units: readonly Unit[], reply: Reply): void {
 // Returns undefined for a cut that cannot be applied: an empty note, a step with an unpaired call or result, no step or
 // note with a tool call, or a note no shorter than what it replaces. User units in the range stay. Edge units without a
 // tool call give no recall id, so the range is trimmed to those that do.
-function planCut(units: readonly Unit[], cut: Cut, profile: Profile): Replacement | undefined {
+function planCut(units: readonly Unit[], cut: Cut): Replacement | undefined {
   const note = cut.note.trim()
   const range = units.slice(cut.from - 1, cut.to)
   if (note === '' || range.some(unit => unit.kind === 'step' && !unit.isClosed)) return undefined
@@ -85,7 +80,7 @@ function planCut(units: readonly Unit[], cut: Cut, profile: Profile): Replacemen
   const removed = removable.slice(first, removable.findLastIndex(unit => unit.ids !== undefined) + 1)
 
   const id = `${removed[0]!.ids!.first}..${removed.at(-1)!.ids!.last}`
-  const row: SessionMessage = { role: 'user', text: profile.buildNote({ id, note }), toolUses: [] }
+  const row: SessionMessage = { role: 'user', text: TEXTS.buildNote({ id, note }), toolUses: [] }
   if (row.text.length >= removed.reduce((sum, unit) => sum + unit.chars, 0)) return undefined
 
   return { cut, units: removed, note: row, id }
@@ -114,9 +109,9 @@ function hideInMessage(message: SessionMessage, stubs: Map<string, string>): Ses
 
 // `units` cover the messages before the pending response; `outputs` are the large ones among them.
 // There is no edit when nothing of the reply changes the history.
-export function applyReply(messages: readonly SessionMessage[], units: readonly Unit[], outputs: readonly Output[], reply: Reply, profile: Profile): Applied {
+export function applyReply(messages: readonly SessionMessage[], units: readonly Unit[], outputs: readonly Output[], reply: Reply): Applied {
   validateNumbers(units, reply)
-  const replacements = reply.cuts.map(cut => planCut(units, cut, profile)).filter(replacement => replacement !== undefined)
+  const replacements = reply.cuts.map(cut => planCut(units, cut)).filter(replacement => replacement !== undefined)
   const droppedCutCount = reply.cuts.length - replacements.length
 
   // A number that is no step, or a step an applied cut replaces, has nothing to hide.
@@ -126,7 +121,7 @@ export function applyReply(messages: readonly SessionMessage[], units: readonly 
   const hidden = outputs.filter(output => hiddenIds.has(output.id))
   if (replacements.length === 0 && hidden.length === 0) return { droppedCutCount }
 
-  const stubs = new Map(hidden.map(output => [output.id, profile.buildStub(output)]))
+  const stubs = new Map(hidden.map(output => [output.id, TEXTS.buildStub(output)]))
   const removed = new Set<number>()
   const notes = new Map<number, SessionMessage>()
   for (const replacement of replacements) {
@@ -147,7 +142,7 @@ export function applyReply(messages: readonly SessionMessage[], units: readonly 
   messages.forEach((message, index) => {
     const note = notes.get(index)
     if (note !== undefined) edited.push(note)
-    if (index === pendingStart && state !== '') edited.push({ role: 'user', text: profile.buildState(state), toolUses: [] })
+    if (index === pendingStart && state !== '') edited.push({ role: 'user', text: TEXTS.buildState(state), toolUses: [] })
     if (!removed.has(index)) edited.push(hideInMessage(message, stubs))
   })
 

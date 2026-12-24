@@ -278,8 +278,8 @@ class InstallWorld:
         self.claude.chmod(0o755)
         self.layout.plugins_directory.mkdir(parents=True)
         self.layout.settings_file.write_text("{}")
-        self.account_a = self._make_account("account-a")
-        self.account_b = self._make_account("account-b")
+        self.account_a = self.make_account("account-a")
+        self.account_b = self.make_account("account-b")
         self.managed_layout = self._make_system()
         self.terminal = FakeTerminal()
         self.plugin_files = {
@@ -311,7 +311,7 @@ class InstallWorld:
 
     def run(
         self,
-        assignments: list[str],
+        arguments: list[str],
         runner: FakeRunner,
         environment: dict[str, str] | None = None,
     ) -> tuple[int, str, str]:
@@ -329,7 +329,7 @@ class InstallWorld:
         output = io.StringIO()
         errors = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-            code = command.run(assignments)
+            code = command.run(arguments)
         return code, output.getvalue(), errors.getvalue()
 
     def write_json(self, path: Path, value: object) -> None:
@@ -378,7 +378,7 @@ class InstallWorld:
                 names.append(path.name)
         return sorted(names)
 
-    def _make_account(self, name: str) -> Path:
+    def make_account(self, name: str) -> Path:
         account = self.root / name
         account.mkdir()
         (account / "plugins").symlink_to(self.layout.plugins_directory)

@@ -4,7 +4,6 @@ import unittest
 from pathlib import Path
 
 from ctx_installer.account_parser import AccountParser
-from ctx_installer.codes import ProfileName
 from ctx_installer.errors import UsageError
 
 
@@ -17,31 +16,33 @@ class TestAccountParser(unittest.TestCase):
         self.first.mkdir()
         self.second = self.root / "second"
         self.second.mkdir()
+        self.link = self.root / "link"
+        self.link.symlink_to(self.first)
 
-    def test_trailing_slashes_are_dropped(self) -> None:
-        accounts = AccountParser.parse([f"a={self.first}//", f"b={self.second}"])
+    def test_trailing_slashes_are_dropped_and_the_order_is_kept(self) -> None:
+        directories = AccountParser.parse([f"{self.second}//", str(self.first)])
 
-        self.assertEqual(
-            [(account.profile, account.directory) for account in accounts],
-            [(ProfileName.A, str(self.first)), (ProfileName.B, str(self.second))],
-        )
+        self.assertEqual(directories, [str(self.second), str(self.first)])
+
+    def test_a_symlinked_directory_is_kept_as_given(self) -> None:
+        self.assertEqual(AccountParser.parse([f"{self.link}/"]), [str(self.link)])
 
     def test_wrong_arguments_are_rejected(self) -> None:
-        link = self.root / "link"
-        link.symlink_to(self.first)
+        file = self.root / "file"
+        file.write_text("")
         wrong = [
-            [str(self.first)],
-            [f"c={self.first}"],
-            ["a=relative/path"],
-            [f"a={self.root}/missing"],
-            [f"a={link}"],
-            [f"a={self.first}", f"a={self.second}"],
-            [f"a={self.first}", f"b={self.first}"],
+            [""],
+            ["relative/path"],
+            [f"{self.root}/missing"],
+            [str(file)],
+            [f"a={self.first}"],
+            [str(self.first), f"{self.first}/"],
+            [str(self.first), str(self.link)],
         ]
-        for assignments in wrong:
-            with self.subTest(assignments=assignments):
+        for arguments in wrong:
+            with self.subTest(arguments=arguments):
                 with self.assertRaises(UsageError):
-                    AccountParser.parse(assignments)
+                    AccountParser.parse(arguments)
 
 
 if __name__ == "__main__":

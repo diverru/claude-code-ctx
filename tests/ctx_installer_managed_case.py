@@ -22,22 +22,31 @@ class RecordReturningRunner(FakeRunner):
 
 class ManagedCase(unittest.TestCase):
     LEDGER = b'{"run": 1}\n{"run": 2}\n'
+    # A file of an earlier version in the plugin data: the installer only preserves it.
+    ACCOUNTS_DATA = b'{"/accounts/one/":"b"}'
 
     def setUp(self) -> None:
         self.world = InstallWorld()
         self.addCleanup(self.world.cleanup)
-        self.assignments = [f"a={self.world.account_a}", f"b={self.world.account_b}"]
+        self.account_directories = [
+            str(self.world.account_a),
+            str(self.world.account_b),
+        ]
         self.runner = FakeRunner(self.world)
 
     def install_personal(self) -> None:
-        code, _, errors = self.world.run(self.assignments, FakeRunner(self.world))
+        code, _, errors = self.world.run(
+            self.account_directories, FakeRunner(self.world)
+        )
         self.assertEqual((code, errors), (0, ""))
         ledger = self.world.layout.data_directory / "ledger/session.jsonl"
-        ledger.parent.mkdir()
+        ledger.parent.mkdir(parents=True)
         ledger.write_bytes(ManagedCase.LEDGER)
+        accounts = self.world.layout.data_directory / "accounts.json"
+        accounts.write_bytes(ManagedCase.ACCOUNTS_DATA)
 
     def run_installer(self, *flags: str) -> tuple[int, str, str]:
-        return self.world.run([*flags, *self.assignments], self.runner)
+        return self.world.run([*flags, *self.account_directories], self.runner)
 
     def get_user_records(self) -> list[dict[str, str]]:
         records = self.world.read_records().get("ctx@claude-code-ctx", [])

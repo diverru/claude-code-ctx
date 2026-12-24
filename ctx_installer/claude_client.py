@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ctx_installer.errors import InstallerError
 from ctx_installer.link_checker import SharedLinkChecker
-from ctx_installer.records import AccountEntry, InstallLayout
+from ctx_installer.records import InstallLayout
 from ctx_installer.runner import CommandRunner
 
 
@@ -16,12 +16,12 @@ class ClaudeClient:
         *,
         runner: CommandRunner,
         path: Path,
-        accounts: list[AccountEntry],
+        account_directories: list[str],
         layout: InstallLayout,
     ) -> None:
         self.runner = runner
         self.path = path
-        self.accounts = accounts
+        self.account_directories = account_directories
         self.layout = layout
 
     @staticmethod
@@ -41,10 +41,12 @@ class ClaudeClient:
     def run(self, arguments: list[str]) -> None:
         self.runner.execute(
             [str(self.path), *arguments],
-            {"CLAUDE_CONFIG_DIR": self.accounts[0].directory},
+            {"CLAUDE_CONFIG_DIR": self.account_directories[0]},
         )
 
     def run_shared(self, arguments: list[str]) -> None:
         """For a call that rewrites the shared files: they must stay shared."""
         self.run(arguments)
-        SharedLinkChecker.check(accounts=self.accounts, layout=self.layout)
+        SharedLinkChecker.check(
+            account_directories=self.account_directories, layout=self.layout
+        )

@@ -1,7 +1,6 @@
 import sys
 from pathlib import Path
 
-from ctx_installer.accounts_store import AccountsStore
 from ctx_installer.claude_client import ClaudeClient
 from ctx_installer.codes import PluginIdentity
 from ctx_installer.documents import InstalledPlugin, SettingsDocument
@@ -12,10 +11,8 @@ from ctx_installer.link_checker import SharedLinkChecker
 from ctx_installer.manifest_store import ManifestStore
 from ctx_installer.plugin_source import PluginSource
 from ctx_installer.records import (
-    AccountEntry,
     IndexState,
     InstallLayout,
-    InstallResult,
     PluginRelease,
     PreparedRelease,
 )
@@ -31,14 +28,14 @@ class ContextInstaller:
         self,
         *,
         layout: InstallLayout,
-        accounts: list[AccountEntry],
+        account_directories: list[str],
         source: PluginSource,
         claude: ClaudeClient,
         is_managed_record_allowed: bool = False,
         other_source: Path | None = None,
     ) -> None:
         self.layout = layout
-        self.accounts = accounts
+        self.account_directories = account_directories
         self.source = source
         self.claude = claude
         self.is_managed_record_allowed = is_managed_record_allowed
@@ -47,14 +44,13 @@ class ContextInstaller:
             marketplace_directory=layout.marketplace_directory,
             manifest_file=layout.manifest_file,
         )
-        self.accounts_store = AccountsStore(layout)
         self.release: PluginRelease | None = None
         self.stage: StageDirectory | None = None
         self.previous_stage: StageDirectory | None = None
         self.previous_manifest: str | None = None
         self.is_activated = False
 
-    def install(self) -> InstallResult:
+    def install(self) -> PluginRelease:
         preparer = ReleasePreparer(source=self.source, claude=self.claude)
         self.prepare(preparer.read())
         try:
@@ -66,7 +62,9 @@ class ContextInstaller:
     def validate(self) -> None:
         """What would stop the install, found before anything is written."""
         self.claude.validate_executable()
-        SharedLinkChecker.check(accounts=self.accounts, layout=self.layout)
+        SharedLinkChecker.check(
+            account_directories=self.account_directories, layout=self.layout
+        )
         self._read_index()
         marketplace = self.layout.marketplace_directory
         guarded = [
@@ -76,7 +74,6 @@ class ContextInstaller:
         ]
         if any(path.is_symlink() for path in guarded):
             raise InstallerError("Marketplace or data path is a link.")
-        self.accounts_store.validate_existing()
         self.manifest_store.read_previous_stage()
 
     def prepare(self, prepared: PreparedRelease) -> None:
@@ -84,7 +81,6 @@ class ContextInstaller:
         self.validate()
         marketplace = self.layout.marketplace_directory
         (marketplace / ".claude-plugin").mkdir(parents=True, exist_ok=True)
-        self.layout.data_directory.mkdir(parents=True, exist_ok=True)
         self.previous_stage = self.manifest_store.read_previous_stage()
         self.previous_manifest = self.manifest_store.read_text()
         stage = StageDirectory.create(marketplace, prepared.release.version)
@@ -108,7 +104,7 @@ class ContextInstaller:
         if self.stage is not None:
             self._discard_stage(self.stage)
 
-    def activate(self) -> InstallResult:
+    def activate(self) -> PluginRelease:
         """Registers, installs and verifies what prepare() staged."""
         state = self._read_index()
         if state.has_user_plugin:
@@ -136,15 +132,14 @@ class ContextInstaller:
         )
         # Recorded before the check: a failed check does not undo the install.
         self.is_activated = True
-        SharedLinkChecker.check(accounts=self.accounts, layout=self.layout)
-        mapping = AccountsStore.build_mapping(self.accounts)
-        self.accounts_store.write_merged(mapping)
+        SharedLinkChecker.check(
+            account_directories=self.account_directories, layout=self.layout
+        )
         self.claude.run(["plugin", "list"])
         self._verify_installed(self.stage, self.release)
-        mapping_lines = self.accounts_store.read_mapping_lines(mapping)
         if self.previous_stage is not None:
             self.previous_stage.remove_previous(self.stage)
-        return InstallResult(release=self.release, mapping_lines=mapping_lines)
+        return self.release
 
     def _read_index(self) -> IndexState:
         return PluginIndexReader.read(
