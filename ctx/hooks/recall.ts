@@ -10,21 +10,17 @@ const MATCH_LEAD_CHARS = 40
 // A note's id is the first and the last call it condensed; a hidden output's id is its own call, which holds no dots.
 const CUT_ID_PATTERN = /^([^.]+)\.\.([^.]+)$/
 
-// `tool_use_id` is reserved in a tool call's input, so the id comes under a field name of its own.
+// The input is called `id` because `tool_use_id` is reserved in a tool call's input.
 type RecallInput = { id: string; pattern?: string; offset?: number; limit?: number; charOffset?: number }
 
 class RecallError extends Error {}
 
 function parseInput(rawInput: Record<string, unknown>): RecallInput {
-  const { errors, fields } = TEXTS
-  const id = rawInput[fields.id]
-  const pattern = rawInput[fields.pattern]
-  const offset = rawInput[fields.offset]
-  const limit = rawInput[fields.limit]
-  const charOffset = rawInput[fields.charOffset]
+  const { errors } = TEXTS
+  const { id, pattern, offset, limit, char_offset: charOffset } = rawInput
   if (typeof id !== 'string' || id === '') throw new RecallError(errors.idRequired)
   if (pattern !== undefined && typeof pattern !== 'string') throw new RecallError(errors.patternType)
-  for (const [name, value, minimum] of [[fields.offset, offset, 1], [fields.limit, limit, 1], [fields.charOffset, charOffset, 0]] as const) {
+  for (const [name, value, minimum] of [['offset', offset, 1], ['limit', limit, 1], ['char_offset', charOffset, 0]] as const) {
     if (value !== undefined && !(Number.isInteger(value) && (value as number) >= minimum)) throw new RecallError(errors.wholeNumber(name, minimum))
   }
   if (pattern !== undefined && charOffset !== undefined) throw new RecallError(errors.partWithPattern)

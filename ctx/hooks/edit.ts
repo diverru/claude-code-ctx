@@ -40,18 +40,13 @@ export function parseReply(text: string): Reply {
   const parsed = readJson(text)
   if (!isRecord(parsed)) throw badReply()
 
-  const keys = TEXTS.replyKeys
-  const cuts = parsed[keys.cuts]
-  const hide = parsed[keys.hide]
-  const state = parsed[keys.state]
+  const { cuts, hide, state } = parsed
   if (!Array.isArray(cuts) || !Array.isArray(hide) || typeof state !== 'string' || !hide.every(Number.isInteger)) throw badReply()
 
   return {
     cuts: cuts.map(cut => {
       if (!isRecord(cut)) throw badReply()
-      const from = cut[keys.from]
-      const to = cut[keys.to]
-      const note = cut[keys.note]
+      const { from, to, note } = cut
       if (!Number.isInteger(from) || !Number.isInteger(to) || typeof note !== 'string') throw badReply()
 
       return { from: from as number, to: to as number, note }

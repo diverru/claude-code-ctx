@@ -34,7 +34,7 @@ test('texts: a context line of either format ends the text after a line break an
 test('texts: the fork prompt names the row, the guidance and the reply keys', () => {
   expect(TEXTS.buildForkPrompt(rows)).toContain('1 | step | 5000 chars | Bash "cmd 1"')
   expect(TEXTS.buildForkPrompt(rows, 'the plan')).toContain('Guidance on what to keep: the plan')
-  for (const key of Object.values(TEXTS.replyKeys)) expect(TEXTS.buildForkPrompt(rows)).toContain(`"${key}"`)
+  for (const key of ['cuts', 'from', 'to', 'note', 'hide', 'state']) expect(TEXTS.buildForkPrompt(rows)).toContain(`"${key}"`)
 })
 
 test('texts: both ids of a note read back, in either format', () => {

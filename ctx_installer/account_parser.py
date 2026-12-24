@@ -16,8 +16,7 @@ class AccountParser:
         return account_directories
 
     @classmethod
-    def _parse_one(cls, argument: str) -> str:
-        directory = argument
+    def _parse_one(cls, directory: str) -> str:
         while directory.endswith("/") and directory != "/":
             directory = directory[:-1]
         if not directory.startswith("/") or not os.path.isdir(directory):

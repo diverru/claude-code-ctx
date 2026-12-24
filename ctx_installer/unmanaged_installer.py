@@ -33,7 +33,6 @@ class UnmanagedInstaller:
         terminal: Terminal,
     ) -> None:
         self.layout = layout
-        self.account_directories = account_directories
         self.source = source
         self.claude = claude
         self.site = site

@@ -242,6 +242,9 @@ test('recall: bad input and a missing transcript are error results', async ($, o
   expect((await recall($, { id: 'big1', pattern: '(' })).deny).toContain('not a valid')
   expect((await recall($, { id: 'big1', offset: 5000 })).deny).toContain('past the last line')
   expect((await recall($, {})).deny).toContain('id is required')
+  for (const [field, minimum] of [['offset', 1], ['limit', 1], ['char_offset', 0]] as const) {
+    expect((await recall($, { id: 'big1', [field]: minimum - 1 })).deny).toBe(`${field} must be a whole number from ${minimum}`)
+  }
   expect((await recall($, { id: 'big1', pattern: 'a', char_offset: 1 })).deny).toContain('does not go with pattern')
   })
 

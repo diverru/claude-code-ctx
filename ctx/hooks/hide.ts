@@ -29,7 +29,7 @@ async function serveHide($: EngineInterface, e: { agentId?: string }): Promise<{
   if (e.agentId !== undefined) return { deny: TEXTS.subagentDeniedText }
   if (isEditingRefused) return { deny: TEXTS.editingRefusedText }
 
-  const keep = (e as Record<string, unknown>)[TEXTS.keepField]
+  const keep = (e as Record<string, unknown>).keep
   const trimmed = typeof keep === 'string' ? keep.trim() : ''
   pendingKeeps = [...(pendingKeeps ?? []), ...(trimmed === '' ? [] : [trimmed])]
   await recordEvent($, { event: 'hide' })
