@@ -28,8 +28,9 @@ export type CompactionTotals = {
   hidden: number
   savedChars: number
   trigger?: CompactionTrigger
-  // A compaction recorded before 0.4.0 lacks what is optional here.
+  // A compaction recorded by an earlier version lacks some of what is optional here.
   cutSteps?: number
+  cutReports?: number
   cuts?: number
   fork?: ForkUsage
   forkModel?: string
@@ -115,6 +116,7 @@ function toLedgerRow(event: Compaction): CompactionTotals {
     savedChars: event.savedChars,
     trigger: event.trigger,
     cutSteps: event.cutSteps,
+    cutReports: event.cutReports,
     cuts: event.cuts,
     fork: event.fork,
   }

@@ -15,7 +15,7 @@ class ReportRenderer:
     UNKNOWN = "n/a"
     FIELD_ORDERS = (
         "`fork` is input/cacheRead/cacheWrite/output; `charsBefore` and `charsAfter` are "
-        "steps/toolOutputs/toolInputs/userText/notes/state."
+        "steps/toolOutputs/toolInputs/userText/reports/notes/state."
     )
     # An idle compaction runs about this long after the last request.
     IDLE_MINUTES = (50, 65)

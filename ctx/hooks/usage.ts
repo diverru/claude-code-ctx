@@ -18,6 +18,7 @@ type CompactionAccount = {
   hidden: number
   savedChars: number
   cutSteps: number
+  cutReports: number
   cuts: number
   fork?: ForkUsage
 }
@@ -234,6 +235,7 @@ function foldRow(earlier: CompactionTotals, row: CompactionTotals): CompactionTo
     hidden: earlier.hidden + row.hidden,
     savedChars: earlier.savedChars + row.savedChars,
     cutSteps: (earlier.cutSteps ?? 0) + (row.cutSteps ?? 0),
+    cutReports: (earlier.cutReports ?? 0) + (row.cutReports ?? 0),
     cuts: (earlier.cuts ?? 0) + (row.cuts ?? 0),
     fork: earlier.fork === undefined || row.fork === undefined ? undefined : addForks(earlier.fork, row.fork),
     ids: [...(earlier.ids ?? []), ...(row.ids ?? [])],
@@ -267,6 +269,7 @@ export async function accountCompaction($: EngineInterface, compaction: Compacti
         savedChars: compaction.savedChars,
         trigger,
         cutSteps: compaction.cutSteps,
+        cutReports: compaction.cutReports,
         cuts: compaction.cuts,
         fork,
         // The fork runs on the model and the cache lifetime of the last request; without one its cost is unknown.

@@ -2,12 +2,12 @@ import type { EngineInterface, On } from 'claude-code'
 import { recordEvent } from './ledger'
 import { DEFAULT_LIMIT, DEFAULT_MATCHES, MATCH_CHARS, MAX_LIMIT, MAX_REPLY_CHARS } from './limits'
 import { ANY_CONTEXT_LINE_PATTERN, isStubText, TEXTS } from './texts'
-import { type Block, findSteps, getBlockText } from './replay'
+import { type Block, findStretch, getBlockText } from './replay'
 import { getSessionTranscript, MAX_SCAN_BYTES, scanTranscriptLines, TranscriptError, type TranscriptFile } from './transcript'
 import { accountRecall } from './usage'
 
 const MATCH_LEAD_CHARS = 40
-// A note's id is the first and the last call it condensed; a hidden output's id is its own call, which holds no dots.
+// A note's id is the first and the last call or report it condensed; a hidden output's id is its own call, which holds no dots.
 const CUT_ID_PATTERN = /^([^.]+)\.\.([^.]+)$/
 
 // The input is called `id` because `tool_use_id` is reserved in a tool call's input.
@@ -158,7 +158,7 @@ function formatMatches(lines: string[], input: RecallInput): string {
 async function recall($: EngineInterface, input: RecallInput): Promise<string> {
   const file = await getSessionTranscript($)
   const cut = CUT_ID_PATTERN.exec(input.id)
-  const text = cut === null ? await findOutput($, file, input.id) : await findSteps($, file, cut[1]!, cut[2]!)
+  const text = cut === null ? await findOutput($, file, input.id) : await findStretch($, file, cut[1]!, cut[2]!)
   if (text === undefined) {
     const scan = file.size > MAX_SCAN_BYTES ? { scannedMiB: MAX_SCAN_BYTES / 2 ** 20, totalMiB: Math.round(file.size / 2 ** 20) } : undefined
 

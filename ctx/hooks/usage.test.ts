@@ -185,14 +185,14 @@ test('usage: the end of the session writes a turn cut short', async ($, on) => {
 
 test('usage: a session without totals starts from its ledger, whose compactions have no gain', async ($, on) => {
   const { seen, step, complete, totals } = await begin($, on, 'old')
-  const line = { event: 'compaction', timestamp: new Date().toISOString(), sessionId: 'old', transcriptPath: '/t/old.jsonl', trigger: 'auto', outcome: 'stands', isSummarized: false, offered: 1, hidden: 1, savedChars: 4000 }
+  const line = { event: 'compaction', timestamp: new Date().toISOString(), sessionId: 'old', transcriptPath: '/t/old.jsonl', trigger: 'auto', outcome: 'stands', isSummarized: false, offered: 1, hidden: 1, savedChars: 4000, cutSteps: 2, cutReports: 1 }
   seen.files.put(`${LEDGER_DIRECTORY}/old.jsonl`, `${JSON.stringify(line)}\n`)
 
   await step({ read: 0, write: 10 })
   await complete()
 
   expect(totals().compactions).toHaveLength(1)
-  expect(totals().compactions[0]).toMatchObject({ isStanding: true, isClosed: true, savedChars: 4000 })
+  expect(totals().compactions[0]).toMatchObject({ isStanding: true, isClosed: true, savedChars: 4000, cutSteps: 2, cutReports: 1 })
   expect(seen.files.reads).not.toContain('/t/old.jsonl')
 })
 

@@ -5,7 +5,7 @@ import { TEXTS } from './texts'
 type Cut = { from: number; to: number; note: string }
 type Reply = { cuts: Cut[]; hide: number[]; state: string }
 // `ids`: what recall can be asked for, the note ids and the hidden output ids.
-export type Edit = { messages: SessionMessage[]; cutCount: number; cutStepCount: number; noteChars: number; hiddenCount: number; savedChars: number; ids: string[] }
+export type Edit = { messages: SessionMessage[]; cutCount: number; cutStepCount: number; cutReportCount: number; noteChars: number; hiddenCount: number; savedChars: number; ids: string[] }
 type Applied = { droppedCutCount: number; edit?: Edit }
 
 // The code names the fallback in the ledger; the message goes to the log. Neither holds model text.
@@ -66,15 +66,15 @@ function validateNumbers(units: readonly Unit[], reply: Reply): void {
   if (!reply.hide.every(isInBounds)) throw new PlanFailure('bad-range', 'a number to hide is out of bounds')
 }
 
-// Returns undefined for a cut that cannot be applied: an empty note, a step with an unpaired call or result, no step or
-// note with a tool call, or a note no shorter than what it replaces. User units in the range stay. Edge units without a
-// tool call give no recall id, so the range is trimmed to those that do.
+// Returns undefined for a cut that cannot be applied: an empty note, a step with an unpaired call or result, nothing with
+// a recall id (a step with a tool call, a note or a report), or a note no shorter than what it replaces. User units in
+// the range stay. The range is trimmed to the units that give recall ids at its edges.
 function planCut(units: readonly Unit[], cut: Cut): Replacement | undefined {
   const note = cut.note.trim()
   const range = units.slice(cut.from - 1, cut.to)
   if (note === '' || range.some(unit => unit.kind === 'step' && !unit.isClosed)) return undefined
 
-  const removable = range.filter(unit => unit.kind === 'step' || unit.kind === 'note')
+  const removable = range.filter(unit => unit.kind === 'step' || unit.kind === 'note' || unit.kind === 'report')
   const first = removable.findIndex(unit => unit.ids !== undefined)
   if (first < 0) return undefined
   const removed = removable.slice(first, removable.findLastIndex(unit => unit.ids !== undefined) + 1)
@@ -146,12 +146,15 @@ export function applyReply(messages: readonly SessionMessage[], units: readonly 
     if (!removed.has(index)) edited.push(hideInMessage(message, stubs))
   })
 
+  const removedUnits = replacements.flatMap(replacement => replacement.units)
+
   return {
     droppedCutCount,
     edit: {
       messages: edited,
       cutCount: replacements.length,
-      cutStepCount: replacements.flatMap(replacement => replacement.units).filter(unit => unit.kind === 'step').length,
+      cutStepCount: removedUnits.filter(unit => unit.kind === 'step').length,
+      cutReportCount: removedUnits.filter(unit => unit.kind === 'report').length,
       noteChars: replacements.reduce((sum, replacement) => sum + replacement.note.text.length, 0),
       hiddenCount: hidden.length,
       savedChars: countChars(messages) - countChars(edited),

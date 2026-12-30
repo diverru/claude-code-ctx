@@ -18,25 +18,31 @@ notes of its own and hides old large tool outputs.
 - `hooks/steps.ts` splits the messages before the pending start into units: a **step** is a run of consecutive assistant rows plus the
   result-only user rows after it; a **user** unit is a user row with text of its own; a **note** and a **state** are user rows
   without tool results that open with the complete header line this mod writes (a note's carries its two ids). A row that only
-  begins like a header is the user's. A step can be cut only
+  begins like a header is the user's. A **report** is a user row without tool results whose whole text, trailing whitespace
+  aside, is one `<task-notification>` with a task id and a tool-use id: the result of a background task, delivered between
+  turns. Its id is `<task-id>@<tool-use-id>`; neither part is unique alone, and only the tool-use id holds no `@`. A
+  notification without a tool-use id, or with text around it, is a user unit. One that arrives while the model works is an
+  attachment row (`queued_command`) instead: the compaction hook is not shown it, so it is no unit, goes with the row before
+  it and disappears when a cut takes that row; recall prints it if it has both ids. A step can be cut only
   when every call in it has its result in it, every result its call, and no earlier call is answered from it or after it (the
   late result of a streamed response: a note there would part the two); a row that mixes words and results therefore fixes the
   step it answers.
 - It asks the session's own model (`$.model.fork`, no `effort`, so the prompt cache is shared) with one prompt that lists every
-  unit (number, kind, size in characters, tools with input heads or a text head, each line bounded) and the compaction's
-  `instructions` as guidance. The reply must hold one JSON object with `cuts` (each `from`/`to`/`note`), `hide` and
+  unit (number, kind, size in characters, tools with input heads, a report's summary or a text head, each line bounded) and the
+  compaction's `instructions` as guidance. The prompt says that a report is not the user's words and that a
+  used one belongs in a cut. The reply must hold one JSON object with `cuts` (each `from`/`to`/`note`), `hide` and
   `state`. A reply that is JSON as a whole must be that object; otherwise the outer object is taken from the prose or
   code fence around it.
 - `hooks/edit.ts` refuses the whole reply only when its structure cannot be trusted, with the code the ledger records:
   `bad-reply` (not JSON, wrong shape), `bad-range` (a number out of bounds or `from` over `to`), `overlap`. Anything else is
   local, and the rest of the reply applies. A cut is dropped (counted in `droppedCuts` and named in the log line) when its note
-  is empty, it holds a step that cannot be cut, it holds no step or note with a tool call, or its note row is not shorter than
-  what it replaces. A number under `hide` is ignored when it is not a step or lies inside an applied cut (inside a dropped one
+  is empty, it holds a step that cannot be cut, it holds no step with a tool call, note or report, or its note row is not shorter
+  than what it replaces. A number under `hide` is ignored when it is not a step or lies inside an applied cut (inside a dropped one
   it still counts). Cuts proposed, none applied and nothing hidden is `no-valid-cut`.
-- A cut removes its steps and notes and puts one user row at the first of them: the header says it is the assistant's own note,
-  not the user's words, and gives the recall id `<first tool_use_id>..<last tool_use_id>`. User units inside the range stay,
-  word for word. Edge units without a tool call are trimmed off the range and stay. Cutting an earlier note folds it into the
-  new one, whose ids span both.
+- A cut removes its steps, notes and reports and puts one user row at the first of them: the header says it is the assistant's own
+  note, not the user's words, and gives the recall id `<first>..<last>`, each end a tool_use_id or a report id. User units
+  inside the range stay, word for word. Edge steps without a tool call are trimmed off the range and stay. Cutting an earlier
+  note folds it into the new one, whose ids span both. A report outside every cut stays word for word.
 - A step under `hide` stays, and its outputs over 4000 characters become one-line stubs with size, tool, input head, id and how to
   get them back. Only the user's tool_result rows are rewritten, never an assistant row (a rebuilt assistant row breaks the
   engine's grouping of parallel tool_use rows). A changed message loses its engine `handle`; every other one keeps it.
@@ -116,12 +122,15 @@ notes of its own and hides old large tool outputs.
   `$.fs` in 4 MiB byte ranges by `hooks/transcript.ts`. `$.session.messages` is not used: it holds only the rows since the
   last compaction. For an output id the tool takes the first `tool_result` row with the id that is not a stub.
 - For a note's id `hooks/replay.ts` renders the transcript from the step of the first call to the result of the last one: assistant
-  text, each call with its full input (a string input as it is, so it reads by lines) and each result, each under a label.
-  Thinking, user words, sidechain rows, repeated uuids and repeated calls or results are skipped, and so is a text the same reply
-  (`message.id`) already gave: a compaction writes the kept rows again under fresh uuids. So are the calls and replies of rows
-  before the first call, which such a copy can put inside the stretch; their ids are matched in the row text, unparsed. The reply
-  of the first call keeps the text rows right before that call, and the texts it wrote earlier are left out too. The same
-  paging applies.
+  text, each call with its full input (a string input as it is, so it reads by lines), each result and each task report, each
+  under a label. Either end may be a report instead of a call: a stretch that starts on one takes no rows before it, and one
+  that ends on one waits for open results as after a last result. A report that came mid-turn is read from its attachment row,
+  also right behind the last row of the stretch; a queued message that is no task notification is not one.
+  Thinking, user words, sidechain rows, repeated uuids and repeated calls, results or reports are skipped, and so is a text the
+  same reply (`message.id`) already gave: a compaction writes the kept rows again under fresh uuids. So are the calls, replies
+  and reports of rows before the stretch, which such a copy can put inside it; call and reply ids are matched in the row text,
+  unparsed, and only a row that may be a report is parsed. The reply of the first call keeps the text rows right before that
+  call, and the texts it wrote earlier are left out too. The same paging applies.
   Recall scans the first 512 MiB of the transcript (an original row is older than its stub), reads
   through `getSessionTranscript`, and says so when it finds nothing in a larger file.
 - A stub and a note promise the tool, so before the units are built the compaction calls `validateTranscriptForRecall`:
@@ -134,9 +143,9 @@ notes of its own and hides old large tool outputs.
 the context line, the fork prompt with its unit kinds and reply keys, the labels of a recalled note, the hide answers and
 the recall reply footers and error messages. Keep them short.
 
-It also recognizes the stubs, notes, state notes and context line of an earlier format, which old transcripts hold: recall
-skips those stubs and strips that line, and a compaction reads those notes and state notes as its own. Nothing writes that
-format. A stub is known by its prefix alone.
+It also recognizes a background task's notification (for the compaction and recall alike) and the stubs, notes, state notes
+and context line of an earlier format, which old transcripts hold: recall skips those stubs and strips that line, and a
+compaction reads those notes and state notes as its own. Nothing writes that format. A stub is known by its prefix alone.
 
 ## The ledger, the totals and the stats command
 
@@ -146,15 +155,15 @@ that uses the install), both numbers and closed names only, never model or tool 
 ### Ledger
 
 - `ledger/<sessionId>.jsonl`, one JSON line per event: `compaction` (`timestamp`, `sessionId`, `transcriptPath`, `trigger` manual|auto|precompute|plugin|own, `outcome`
-  stands|core|core-skip|kept-all|no-candidates|`fallback:<reason>`|skip, `isSummarized`, `offered`, `hidden`, `savedChars`, `cuts`, `cutSteps`, `noteChars`, `droppedCuts`, `contextTokens?`, `window?`, `fork` usage `input`,
+  stands|core|core-skip|kept-all|no-candidates|`fallback:<reason>`|skip, `isSummarized`, `offered`, `hidden`, `savedChars`, `cuts`, `cutSteps`, `cutReports`, `noteChars`, `droppedCuts`, `contextTokens?`, `window?`, `fork` usage `input`,
   `cacheRead`, `cacheWrite`, `output`; `forkMilliseconds?`, `proposedCuts?`; `sizeBefore?`, what the last request before it read and wrote, and `idleSeconds?` from that request to the fork's start;
-  `charsBefore?` and `charsAfter?` by kind: `steps`, `toolOutputs`, `toolInputs`, `userText`, `notes`, `state`), `after` (the first request after a
+  `charsBefore?` and `charsAfter?` by kind: `steps`, `toolOutputs`, `toolInputs`, `userText`, `reports`, `notes`, `state`), `after` (the first request after a
   compaction: `compactionAt`, its `read` and `write`, `seconds` since the compaction, `isCold`), `recall` (`returnedChars`, `compactionAt?` of the note or
   stub recalled), `hide` and `cache-miss` (`causes`, `cacheRead`, `cacheWrite`,
   `previousTokens?`, `model`, `idleSeconds?`). `offered` counts the units the model could act on,
-  `hidden` the stubbed outputs, `cuts` the notes, `cutSteps` the steps they replaced, `noteChars` the size of the note rows;
+  `hidden` the stubbed outputs, `cuts` the notes, `cutSteps` the steps and `cutReports` the reports they replaced, `noteChars` the size of the note rows;
   `droppedCuts` the proposed cuts that could not be applied, whatever the outcome; `savedChars` is net of stubs, notes and the
-  state note. A line without `cuts`, `cutSteps`, `noteChars` or `droppedCuts` is read as it is. The compaction
+  state note. A line without `cuts`, `cutSteps`, `cutReports`, `noteChars` or `droppedCuts` is read as it is. The compaction
   line is written once the outcome is known: after core has answered when the history goes to it. `isSummarized` is true only when
   core returned messages on a non-precompute compaction (a precompute never sets it); a skip answered by core is `core-skip` and a failing core
   `fallback:core-error`, both false, with nothing hidden or cut. `no-candidates` is a history with nothing to cut or hide, handed to core

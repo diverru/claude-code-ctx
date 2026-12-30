@@ -15,7 +15,7 @@ export const STATS_ARGUMENTS = '[full] [days]'
 const UNKNOWN = 'unknown'
 // A rewrite of history is what a compaction does, not a cache that went cold.
 const REWRITE_CAUSE = 'messages_rewritten'
-const COMPACTION_COLUMNS = ['session', 'when', 'by', 'steps', 'notes', 'hidden', 'saved_tokens', 'before', 'after', 'requests', 'fork_new', 'fork_cached', 'with_mod', 'claude', 'none']
+const COMPACTION_COLUMNS = ['session', 'when', 'by', 'steps', 'reports', 'notes', 'hidden', 'saved', 'before', 'after', 'requests', 'fork_new', 'fork_cached', 'with_mod', 'claude', 'none']
 const BREAK_COLUMNS = ['cause', 'count', 'tokens_rewritten', 'cost']
 const DAY_COLUMNS = ['day', 'requests', 'read', 'written', 'output', 'cost', 'breaks_share']
 // Who started a compaction, as the table names it and as the summary words it.
@@ -350,6 +350,7 @@ function buildCompactionSection(period: Period): string[] {
     formatTime(row.at),
     getStarter(row),
     formatNumber(row.cutSteps),
+    String(row.cutReports ?? 0),
     formatNumber(row.cuts),
     String(row.hidden),
     formatNumber(row.savedChars / CHARS_PER_TOKEN),
@@ -367,6 +368,7 @@ function buildCompactionSection(period: Period): string[] {
     `${standing.length} stood`,
     '',
     String(sumKnown(standing.map(({ row }) => row.cutSteps))),
+    String(sumKnown(standing.map(({ row }) => row.cutReports))),
     String(sumKnown(standing.map(({ row }) => row.cuts))),
     String(sumKnown(standing.map(({ row }) => row.hidden))),
     formatNumber(sumKnown(standing.map(({ row }) => row.savedChars)) / CHARS_PER_TOKEN),

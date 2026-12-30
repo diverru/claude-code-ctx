@@ -30,9 +30,9 @@ function buildPrompt(units: readonly Unit[], instructions?: string): string {
   return TEXTS.buildForkPrompt(rows, instructions)
 }
 
-// A note, a step that can be cut and has a call to recall by, or a step with a large output to hide.
+// A note, a report, a step that can be cut and has a call to recall by, or a step with a large output to hide.
 function isActionable(unit: Unit, outputs: readonly Output[]): boolean {
-  if (unit.kind === 'note') return true
+  if (unit.kind === 'note' || unit.kind === 'report') return true
   if (unit.kind !== 'step') return false
 
   return (unit.isClosed && unit.ids !== undefined) || outputs.some(output => unit.callIds.includes(output.id))
@@ -116,7 +116,7 @@ async function planEditing($: EngineInterface, e: SessionCompactInput, isOwnRequ
 }
 
 function describeEdit(plan: Plan): string {
-  const applied = `cut ${plan.cutStepCount} steps into ${plan.cutCount} notes and hid ${plan.hiddenCount} tool outputs`
+  const applied = `cut ${plan.cutStepCount} steps and ${plan.cutReportCount} reports into ${plan.cutCount} notes and hid ${plan.hiddenCount} tool outputs`
 
   return plan.droppedCutCount === 0 ? applied : `${applied}, dropped ${plan.droppedCutCount} cuts`
 }
@@ -194,7 +194,7 @@ export const register: Register = on => {
     // Core and `next` never get anything but a non-empty list.
     const messages = Array.isArray(e.messages) ? e.messages : await $.session.messages().catch(() => undefined)
     if (messages === undefined || messages.length === 0) {
-      await recordEvent($, { event: 'compaction', transcriptPath: '', trigger, outcome: 'skip', isSummarized: false, offered: 0, hidden: 0, savedChars: 0, cuts: 0, cutSteps: 0, noteChars: 0, droppedCuts: 0 })
+      await recordEvent($, { event: 'compaction', transcriptPath: '', trigger, outcome: 'skip', isSummarized: false, offered: 0, hidden: 0, savedChars: 0, cuts: 0, cutSteps: 0, cutReports: 0, noteChars: 0, droppedCuts: 0 })
 
       return { skip: 'the compaction holds no messages' }
     }
@@ -223,6 +223,7 @@ export const register: Register = on => {
         savedChars: applied?.savedChars ?? 0,
         cuts: applied?.cutCount ?? 0,
         cutSteps: applied?.cutStepCount ?? 0,
+        cutReports: applied?.cutReportCount ?? 0,
         fork: trace.fork,
       }
       // Before the ledger line: a session without totals starts from its ledger, which must not hold this one yet.

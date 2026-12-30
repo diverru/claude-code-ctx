@@ -610,6 +610,147 @@ test('recall: a result in a cut of an earlier format session reads without its c
   expect(out.result).toBe(`${numbered(['[call Bash]', 'command: one', '[result of Bash]', 'first'])}\n[lines 1-4 of 4. End of output.]`)
 })
 
+// Task reports are user rows whose content is the notification as a string.
+const notification = (task: string, toolUse: string) =>
+  `<task-notification>\n<task-id>${task}</task-id>\n<tool-use-id>${toolUse}</tool-use-id>\n<status>completed</status>\n<result>found by ${task}</result>\n</task-notification>`
+const reported = (uuid: string, task: string, toolUse: string) => entry('user', uuid, notification(task, toolUse))
+const reportLines = (task: string, toolUse: string) => ['[task report]', ...notification(task, toolUse).split('\n')]
+const wholeReply = (lines: string[]) => `${numbered(lines)}\n[lines 1-${lines.length} of ${lines.length}. End of output.]`
+const ranLines = (command: string) => ['[call Bash]', `command: ${command}`]
+const gaveLines = (result: string) => ['[result of Bash]', result]
+const boundary = JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: 'boundary' })
+
+test('recall: reports of the stretch read in order, once each, without those from before it or user words', async ($, on) => {
+  const inside = (suffix: string) => [
+    replied(`a1${suffix}`, 'm1', callBlock('toolu_1', 'one')),
+    answered(`r1${suffix}`, 'toolu_1', 'first'),
+    reported(`n1${suffix}`, 'a1', 'toolu_a'),
+    entry('user', `u1${suffix}`, 'go on'),
+    reported(`n2${suffix}`, 'a1', 'toolu_b'),
+  ]
+  const transcript = [
+    reported('n0', 'a0', 'toolu_z'),
+    ...inside(''),
+    boundary,
+    // Written again after the compaction: the report from before the stretch and two rows inside it.
+    reported('n0-copy', 'a0', 'toolu_z'),
+    ...inside('-copy'),
+    replied('a2', 'm2', callBlock('toolu_2', 'two')),
+    answered('r2', 'toolu_2', 'second'),
+  ].join('\n')
+  serve(on, transcript)
+  const out = await recall($, { id: 'toolu_1..toolu_2' })
+  const lines = [...ranLines('one'), ...gaveLines('first'), ...reportLines('a1', 'toolu_a'), ...reportLines('a1', 'toolu_b'), ...ranLines('two'), ...gaveLines('second')]
+
+  expect(out.result).toBe(wholeReply(lines))
+})
+
+test('recall: a stretch that ends on a report waits for the calls still open, as one that ends on a result', async ($, on) => {
+  const transcript = [
+    replied('a1', 'm1', callBlock('toolu_1', 'one')),
+    reported('n1', 'a1', 'toolu_a'),
+    reported('n2', 'a2', 'toolu_b'),
+    answered('r1', 'toolu_1', 'first'),
+    replied('a2', 'm2', callBlock('toolu_2', 'two')),
+    answered('r2', 'toolu_2', 'second'),
+  ].join('\n')
+  serve(on, transcript)
+  const out = await recall($, { id: 'toolu_1..a1@toolu_a' })
+
+  expect(out.result).toBe(wholeReply([...ranLines('one'), ...reportLines('a1', 'toolu_a'), ...gaveLines('first')]))
+})
+
+test('recall: a stretch that starts on a report leaves out the reply before it, written again or not', async ($, on) => {
+  const earlier = (suffix: string) => [
+    replied(`p1${suffix}`, 'm0', textBlock('Before the stretch.')),
+    replied(`p2${suffix}`, 'm0', callBlock('toolu_0', 'zero')),
+    answered(`p3${suffix}`, 'toolu_0', 'zero output'),
+  ]
+  const transcript = [
+    ...earlier(''),
+    reported('n1', 'a1', 'toolu_0'),
+    boundary,
+    ...earlier('-copy'),
+    reported('n1-copy', 'a1', 'toolu_0'),
+    replied('a1', 'm1', textBlock('It found it.')),
+    replied('a2', 'm1', callBlock('toolu_1', 'one')),
+    answered('r1', 'toolu_1', 'first'),
+  ].join('\n')
+  serve(on, transcript)
+  const out = await recall($, { id: 'a1@toolu_0..toolu_1' })
+
+  expect(out.result).toBe(wholeReply([...reportLines('a1', 'toolu_0'), '[assistant]', 'It found it.', ...ranLines('one'), ...gaveLines('first')]))
+})
+
+test('recall: a note of one report returns that report', async ($, on) => {
+  serve(on, [reported('n1', 'a1', 'toolu_a'), replied('a1', 'm1', textBlock('Noted.')), reported('n2', 'a1', 'toolu_b')].join('\n'))
+  const out = await recall($, { id: 'a1@toolu_b..a1@toolu_b' })
+
+  expect(out.result).toBe(wholeReply(reportLines('a1', 'toolu_b')))
+})
+
+test('recall: a report that is not in the transcript is not found', async ($, on) => {
+  serve(on, [ran('u1', 'toolu_1', { command: 'one' }), answered('u2', 'toolu_1', 'first'), reported('n1', 'a1', 'toolu_a')].join('\n'))
+
+  expect((await recall($, { id: 'toolu_1..a1@toolu_x' })).deny).toContain('the work behind note toolu_1..a1@toolu_x')
+  expect((await recall($, { id: 'a2@toolu_a..toolu_1' })).deny).toContain('the work behind note a2@toolu_a..toolu_1')
+})
+
+// A notification that arrives while the model works is an attachment row, not a user row.
+const queued = (uuid: string, task: string, toolUse: string, commandMode = 'task-notification') =>
+  JSON.stringify({ type: 'attachment', uuid, attachment: { type: 'queued_command', commandMode, prompt: notification(task, toolUse), origin: { kind: commandMode } } })
+
+test('recall: a report that came mid-turn reads inside the stretch, once, and not from before it', async ($, on) => {
+  const transcript = [
+    queued('q0', 'a0', 'toolu_z'),
+    replied('a1', 'm1', textBlock('Starting.')),
+    replied('a2', 'm1', callBlock('toolu_1', 'one')),
+    answered('r1', 'toolu_1', 'first'),
+    queued('q2', 'a2', 'toolu_b'),
+    replied('a3', 'm2', callBlock('toolu_2', 'two')),
+    answered('r2', 'toolu_2', 'second'),
+    boundary,
+    // Later copies as user rows: the report from before the stretch and one inside it.
+    reported('n0', 'a0', 'toolu_z'),
+    reported('n2', 'a2', 'toolu_b'),
+    replied('a4', 'm3', callBlock('toolu_3', 'three')),
+    answered('r3', 'toolu_3', 'third'),
+  ].join('\n')
+  serve(on, transcript)
+  const out = await recall($, { id: 'toolu_1..toolu_3' })
+  const lines = ['[assistant]', 'Starting.', ...ranLines('one'), ...gaveLines('first'), ...reportLines('a2', 'toolu_b'), ...ranLines('two'), ...gaveLines('second'), ...ranLines('three'), ...gaveLines('third')]
+
+  expect(out.result).toBe(wholeReply(lines))
+})
+
+test('recall: a report attached behind the last result belongs to the stretch, what follows the next row does not', async ($, on) => {
+  const transcript = [
+    replied('a1', 'm1', callBlock('toolu_1', 'one')),
+    answered('r1', 'toolu_1', 'first'),
+    queued('q1', 'a1', 'toolu_a'),
+    reported('n1', 'a2', 'toolu_b'),
+    queued('q2', 'a3', 'toolu_c'),
+  ].join('\n')
+  serve(on, transcript)
+  const out = await recall($, { id: 'toolu_1..toolu_1' })
+
+  expect(out.result).toBe(wholeReply([...ranLines('one'), ...gaveLines('first'), ...reportLines('a1', 'toolu_a')]))
+})
+
+test('recall: a queued message of the user is no task report', async ($, on) => {
+  serve(on, [replied('a1', 'm1', callBlock('toolu_1', 'one')), answered('r1', 'toolu_1', 'first'), queued('q1', 'a1', 'toolu_a', 'prompt')].join('\n'))
+  const out = await recall($, { id: 'toolu_1..toolu_1' })
+
+  expect(out.result).toBe(wholeReply([...ranLines('one'), ...gaveLines('first')]))
+})
+
+test('recall: a task id that holds an at sign still ends a stretch', async ($, on) => {
+  serve(on, [reported('n1', 'worker@team', 'toolu_a'), replied('a1', 'm1', callBlock('toolu_1', 'one')), answered('r1', 'toolu_1', 'first')].join('\n'))
+  const out = await recall($, { id: 'worker@team@toolu_a..toolu_1' })
+
+  expect(out.result).toBe(wholeReply([...reportLines('worker@team', 'toolu_a'), ...ranLines('one'), ...gaveLines('first')]))
+})
+
 test('session start: registers the recall and hide tools and the stats command', async ($, on) => {
   const stand = serve(on, TRANSCRIPT)
   const { specs, commands } = await startSession($, on)
