@@ -30,9 +30,9 @@ function buildPrompt(units: readonly Unit[], instructions?: string): string {
   return TEXTS.buildForkPrompt(rows, instructions)
 }
 
-// A note, a step that can be cut and has a call to recall by, or a step with a large output to hide.
+// A note, a report, a step that can be cut and has a call to recall by, or a step with a large output to hide.
 function isActionable(unit: Unit, outputs: readonly Output[]): boolean {
-  if (unit.kind === 'note') return true
+  if (unit.kind === 'note' || unit.kind === 'report') return true
   if (unit.kind !== 'step') return false
 
   return (unit.isClosed && unit.ids !== undefined) || outputs.some(output => unit.callIds.includes(output.id))
@@ -116,7 +116,7 @@ async function planEditing($: EngineInterface, e: SessionCompactInput, isOwnRequ
 }
 
 function describeEdit(plan: Plan): string {
-  const applied = `cut ${plan.cutStepCount} steps into ${plan.cutCount} notes and hid ${plan.hiddenCount} tool outputs`
+  const applied = `cut ${plan.cutStepCount} steps and ${plan.cutReportCount} reports into ${plan.cutCount} notes and hid ${plan.hiddenCount} tool outputs`
 
   return plan.droppedCutCount === 0 ? applied : `${applied}, dropped ${plan.droppedCutCount} cuts`
 }

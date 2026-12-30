@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { ANY_CONTEXT_LINE_PATTERN, isStateText, isStubText, matchNote, TEXTS } from './texts'
+import { ANY_CONTEXT_LINE_PATTERN, getReportId, isStateText, isStubText, matchNote, TEXTS } from './texts'
 
 const rows = [{ number: 1, kind: 'step', size: 5000, label: 'Bash "cmd 1"' }]
 
@@ -56,5 +56,15 @@ test('texts: a state note of either format is known by its whole header line onl
   for (const header of [TEXTS.stateHeader, EARLIER_STATE_HEADER]) {
     expect(isStateText(`${header.slice(0, 22)}] body`)).toBe(false)
     expect(isStateText(`${header} and more`)).toBe(false)
+  }
+})
+
+test('texts: a report is one whole notification with both ids', () => {
+  const report = '<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>toolu_a</tool-use-id>\n<result>done</result>\n</task-notification>'
+
+  expect(getReportId(report)).toBe('a1@toolu_a')
+  expect(getReportId(`${report}\n`)).toBe('a1@toolu_a')
+  for (const other of [` ${report}`, `${report} and?`, `${report}\n${report}`, report.replace('a1', 'a 1'), report.replace('toolu_a', 'toolu<a')]) {
+    expect(getReportId(other)).toBeUndefined()
   }
 })

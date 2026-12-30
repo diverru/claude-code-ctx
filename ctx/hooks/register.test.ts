@@ -134,7 +134,7 @@ const HIDE_1 = decide({ hide: [2] })
 const KEEP = decide({})
 // Hiding one of the 5000 character outputs saves this much, less the state note.
 const SAVED = 4907 - TEXTS.buildState('s').length
-const SAVED_LINE = `condensed the history, Claude's own summary was not used: cut 0 steps into 0 notes and hid 1 tool outputs, saved ${SAVED} chars`
+const SAVED_LINE = `condensed the history, Claude's own summary was not used: cut 0 steps and 0 reports into 0 notes and hid 1 tool outputs, saved ${SAVED} chars`
 const NOTHING_LINE = 'nothing to condense, the ordinary compaction runs'
 // HIDE_1 frees only a twentieth of it.
 const MOSTLY_KEPT = history(BIG, 'y'.repeat(95_000))
@@ -407,7 +407,7 @@ test('the log says what happened: the cleaned history stands, or core gets it', 
 test('when the history goes to core, the log notes the handover', async ($, on) => {
   const { seen } = await run($, on, { reply: HIDE_1, tokens: 180_000, messages: MOSTLY_KEPT })
 
-  expect(seen.logs).toEqual([`cut 0 steps into 0 notes and hid 1 tool outputs (${SAVED} chars shorter), then core summarized the history`])
+  expect(seen.logs).toEqual([`cut 0 steps and 0 reports into 0 notes and hid 1 tool outputs (${SAVED} chars shorter), then core summarized the history`])
 })
 
 test('the hidden results of a step lose their stored record and the input is not mutated', async ($, on) => {
@@ -829,7 +829,7 @@ test('cuts: a dead end is replaced by a note, the user words inside the range st
 
   expect(seen.forks[0]).toContain('3 | user | 21 chars | "no, try the other way"')
   expect(out.messages).toEqual(expected)
-  expect(seen.logs).toEqual([`condensed the history, Claude's own summary was not used: cut 2 steps into 1 notes and hid 0 tool outputs, saved ${saved} chars`])
+  expect(seen.logs).toEqual([`condensed the history, Claude's own summary was not used: cut 2 steps and 0 reports into 1 notes and hid 0 tool outputs, saved ${saved} chars`])
   expect(compactionLines(seen.files)[0]).toMatchObject({ outcome: 'stands', cuts: 1, cutSteps: 2, noteChars: noteOf('t1..t2').text.length, hidden: 0, savedChars: saved })
   expect(JSON.stringify(seen.files.ledger())).not.toContain('tried it')
 })
@@ -1030,7 +1030,7 @@ test('dropped cut: the other cuts apply, and the ledger and the log count the dr
 
   expect(out.messages).toEqual([CHECKED[0], noteOf('t1..t1'), ...CHECKED.slice(3, -1), STATE, done])
   expect(compactionLines(seen.files)[0]).toMatchObject({ outcome: 'stands', cuts: 1, cutSteps: 1, droppedCuts: 1 })
-  expect(seen.logs[0]).toContain('cut 1 steps into 1 notes and hid 0 tool outputs, dropped 1 cuts, saved ')
+  expect(seen.logs[0]).toContain('cut 1 steps and 0 reports into 1 notes and hid 0 tool outputs, dropped 1 cuts, saved ')
 })
 
 // Units 1 user, 2 a step with a large output, 3 a small step, 4 user.
@@ -1491,4 +1491,105 @@ test('totals: a model switch that drops no cache is warm in all three costs', as
 
   expect(row.first.isCold).toBe(false)
   expect(evaluateCompaction(row)).toEqual({ costs: { mod: 0.2527, claude: 0.4711, none: 0.0433 } })
+})
+
+// Task reports: the notification of a background task is a user row, but not the user's words.
+const notification = (task: string, toolUse: string, summary = `Agent ${task} finished`) =>
+  `<task-notification>\n<task-id>${task}</task-id>\n<tool-use-id>${toolUse}</tool-use-id>\n<output-file>/tasks/${task}.output</output-file>\n<status>completed</status>\n<summary>${summary}</summary>\n<result>${BODY}</result>\n</task-notification>`
+const report = (task: string, toolUse: string) => ({ role: 'user', text: notification(task, toolUse), toolUses: [], handle: `h-report-${task}-${toolUse}` }) as const
+const REPORT = report('a1', 'toolu_a')
+
+test('reports: the list shows a notification as a report under its summary', async ($, on) => {
+  const messages = [user('start'), { ...REPORT, text: `${REPORT.text}\n\n` }, done]
+  const { seen } = await run($, on, { reply: KEEP, messages })
+
+  expect(seen.forks[0]).toContain(`2 | report | ${REPORT.text.length + 2} chars | "Agent a1 finished"`)
+})
+
+test('reports: without a summary the list shows the flattened text', async ($, on) => {
+  const text = REPORT.text.replace('<summary>Agent a1 finished</summary>\n', '')
+  const { seen } = await run($, on, { reply: KEEP, messages: [user('start'), { ...REPORT, text }, done] })
+
+  expect(seen.forks[0]).toContain(`chars | "<task-notification> <task-id>a1</task-id> <tool-use-id>toolu_a</tool-use-id> <ou...`)
+})
+
+for (const [name, text] of [
+  ['without a tool-use id', REPORT.text.replace('<tool-use-id>toolu_a</tool-use-id>\n', '')],
+  ['with words before it', `look at this\n${REPORT.text}`],
+  ['with words after it', `${REPORT.text}\nwhy did it fail?`],
+  ['that only begins like a notification', '<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>toolu_a</tool-use-id>\nand so on'],
+  ['of two notifications with words between them', `${REPORT.text}\ncompare the two\n${notification('a2', 'toolu_b')}`],
+  ['with a dot in an id', notification('a.1', 'toolu_a')],
+] as const) {
+  test(`reports: a row ${name} is the user's and stays`, async ($, on) => {
+    const messages = [user('start'), ...step('t1'), { role: 'user', text, toolUses: [] } as const, done]
+    const { out, seen } = await run($, on, { reply: decide({ cuts: [cut(2, 3)] }), messages })
+
+    expect(seen.forks[0]).toContain(`3 | user | ${text.length} chars`)
+    expect(out.messages).toEqual([messages[0], noteOf('t1..t1'), messages[3], STATE, done])
+  })
+}
+
+test('reports: a row with tool results as well is the user\'s', async ($, on) => {
+  const mixed = { ...result('t1', 'ok'), text: REPORT.text }
+  const messages = [user('start'), call('t1', 'Bash', { command: 'cmd t1' }), mixed, ...step('t2'), done]
+  const { out, seen } = await run($, on, { reply: decide({ cuts: [cut(4, 4)] }), messages })
+
+  expect(seen.forks[0]).toContain(`3 | user | ${REPORT.text.length + 2} chars`)
+  expect(out.messages[2]).toEqual(mixed)
+})
+
+test('reports: a cut removes the reports in it, user words stay and the note id ends on the last report', async ($, on) => {
+  const messages = [user('start'), ...step('t1'), REPORT, user('go on'), report('a1', 'toolu_b'), done]
+  const { out, seen } = await run($, on, { reply: decide({ cuts: [cut(2, 5)] }), messages })
+
+  expect(out.messages).toEqual([messages[0], noteOf('t1..a1@toolu_b'), messages[4], STATE, done])
+  expect(seen.logs[0]).toContain('cut 1 steps and 2 reports into 1 notes')
+  expect(compactionLines(seen.files)[0]).toMatchObject({ outcome: 'stands', cuts: 1, cutSteps: 1 })
+})
+
+test('reports: a cut may hold only reports, and a step without a call at its edge stays', async ($, on) => {
+  const messages = [user('start'), say('waiting for both'), REPORT, report('a2', 'toolu_b'), done]
+  const { out } = await run($, on, { reply: decide({ cuts: [cut(2, 4)] }), messages })
+
+  expect(out.messages).toEqual([messages[0], messages[1], noteOf('a1@toolu_a..a2@toolu_b'), STATE, done])
+})
+
+test('reports: an earlier note with report ids folds into a new one', async ($, on) => {
+  const messages = [user('start'), noteRow('a1@toolu_a', 'a1@toolu_a'), ...step('t1'), done]
+  const { out } = await run($, on, { reply: decide({ cuts: [cut(2, 3)] }), messages })
+
+  expect(out.messages).toEqual([messages[0], noteOf('a1@toolu_a..t1'), STATE, done])
+})
+
+test('reports: one outside every cut stays as it is, and its number under hide is ignored', async ($, on) => {
+  const messages = [user('start'), ...step('t1'), REPORT, done]
+  const { out } = await run($, on, { reply: decide({ cuts: [cut(2, 2)], hide: [3] }), messages })
+
+  expect(out.messages).toEqual([messages[0], noteOf('t1..t1'), REPORT, STATE, done])
+  expect(out.messages[2].handle).toBe(REPORT.handle)
+})
+
+test('reports: a history whose only actionable unit is a report is offered to the fork', async ($, on) => {
+  const messages = [user('start'), REPORT, done]
+  const { out, seen } = await run($, on, { reply: decide({ cuts: [cut(2, 2)] }), messages })
+
+  expect(seen.forks).toHaveLength(1)
+  expect(out.messages).toEqual([messages[0], noteOf('a1@toolu_a..a1@toolu_a'), STATE, done])
+  expect(compactionLines(seen.files)[0]).toMatchObject({ offered: 1, cutSteps: 0 })
+})
+
+test('reports: a note not shorter than the report it replaces is dropped', async ($, on) => {
+  const messages = [user('start'), REPORT, done]
+  const { seen } = await run($, on, { reply: decide({ cuts: [cut(2, 2, 'n'.repeat(REPORT.text.length))] }), messages })
+
+  expect(compactionLines(seen.files)[0]).toMatchObject({ outcome: 'fallback:no-valid-cut', droppedCuts: 1 })
+})
+
+test('reports: the fork prompt says what a report is and lets a range hold one', async ($, on) => {
+  const { seen } = await run($, on, { reply: KEEP })
+
+  expect(seen.forks[0]).toContain("A report is the result of a background task you started, not the user's words.")
+  expect(seen.forks[0]).toContain('A range holds a step, a note or a report')
+  expect(seen.forks[0]).toContain('User units stay where they are')
 })

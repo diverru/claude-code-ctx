@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { ANY_CONTEXT_LINE_PATTERN, TEXTS } from './texts'
+import { ANY_CONTEXT_LINE_PATTERN, getReportId, REPORT_END, TEXTS } from './texts'
 import { scanTranscriptLines, type TranscriptFile } from './transcript'
 
 // The conversation rows kept while the first call is looked for: its step's own text rows stand right before it.
@@ -45,27 +45,40 @@ const getTextKey = (replyId: string | undefined, text: string): string => JSON.s
 
 export const getBlocks = (row: Row): Block[] => (Array.isArray(row.message?.content) ? (row.message.content as Block[]) : [])
 
+type Report = { id: string; text: string }
+
+// A task report is a user row whose content is the notification as a string.
+function readReport(row: Row): Report | undefined {
+  const text = row.message?.content
+  if (row.type !== 'user' || typeof text !== 'string') return undefined
+  const id = getReportId(text)
+
+  return id === undefined ? undefined : { id, text }
+}
+
 // A string stays as it is, so a long command or file reads by lines.
 const formatInput = (input: Record<string, unknown>): string =>
   Object.entries(input)
     .map(([name, value]) => `${name}: ${typeof value === 'string' ? value : JSON.stringify(value)}`)
     .join('\n')
 
-// The steps from the call `first` to the result of the call `last`, as text. The transcript holds kept rows again after
-// a compaction, under fresh uuids: each call, result and text of one reply counts once, and what a reply or call from
-// before the stretch wrote does not count. The user's words stay in context.
+// The stretch from `first` to `last` as text; each end is a call, `last` with its result, or a task report. The transcript
+// holds kept rows again after a compaction, under fresh uuids: each call, result, report and text of one reply counts
+// once, and what a reply, call or report from before the stretch wrote does not count. The user's words stay in context.
 class Replay {
   private readonly parts: string[] = []
   private readonly rowIds = new Set<string>()
   private readonly replyTexts = new Set<string>()
   private readonly tools = new Map<string, string>()
   private readonly answered = new Set<string>()
+  // The reports already printed, and those from before the stretch.
+  private readonly reportIds = new Set<string>()
   private lead: string[] = []
   private replyLines: string[] = []
   private readonly earlierIds = new Set<string>()
   private firstReplyId: string | undefined
   private isStarted = false
-  private isLastAnswered = false
+  private isLastReached = false
   private isDone = false
 
   constructor(
@@ -75,7 +88,7 @@ class Replay {
 
   // Undefined when the transcript does not hold both ends of the stretch.
   get text(): string | undefined {
-    return this.isLastAnswered ? this.parts.join('\n') : undefined
+    return this.isLastReached ? this.parts.join('\n') : undefined
   }
 
   // Returns true once the stretch is complete.
@@ -87,7 +100,14 @@ class Replay {
   }
 
   private findStart(line: string): void {
-    const row = line.includes(this.first) ? parseRow(line) : undefined
+    // A report id is not in its row as one string; its second half, the call id, is.
+    const row = line.includes(this.first.slice(this.first.indexOf('@') + 1)) ? parseRow(line) : undefined
+    // A report starts its own stretch: no reply wrote rows for it.
+    if (row !== undefined && readReport(row)?.id === this.first) {
+      this.isStarted = true
+      this.addRow(row)
+      return
+    }
     if (row?.type !== 'assistant' || !getBlocks(row).some(block => block.type === 'tool_use' && block.id === this.first)) {
       this.remember(line)
       return
@@ -126,17 +146,27 @@ class Replay {
 
     this.lead.push(line)
     if (this.lead.length > LEAD_LINES) this.lead.shift()
-    if (type !== 'assistant') return
+    if (type !== 'assistant') {
+      this.rememberReport(line)
+      return
+    }
 
     this.replyLines.push(line)
     if (this.replyLines.length > REPLY_LINES) this.replyLines.shift()
     for (const match of line.matchAll(ROW_ID_PATTERN)) this.earlierIds.add(match[1]!)
   }
 
+  // Only a row that may be a report is parsed.
+  private rememberReport(line: string): void {
+    const row = line.includes(REPORT_END) ? parseRow(line) : undefined
+    const report = row === undefined ? undefined : readReport(row)
+    if (report !== undefined) this.reportIds.add(report.id)
+  }
+
   private addRow(row: Row | undefined): void {
     if (row === undefined || (row.type !== 'assistant' && row.type !== 'user')) return
-    // An assistant row after the last result opens the next step.
-    if (row.type === 'assistant' && this.isLastAnswered) {
+    // An assistant row after the last result or report opens the next step.
+    if (row.type === 'assistant' && this.isLastReached) {
       this.isDone = true
       return
     }
@@ -148,7 +178,18 @@ class Replay {
       if (row.type === 'assistant') this.addAssistantBlock(block, row.message?.id)
       else this.addResultBlock(block)
     }
-    if (this.isLastAnswered && this.answered.size === this.tools.size) this.isDone = true
+    this.addReport(row)
+    if (this.isLastReached && this.answered.size === this.tools.size) this.isDone = true
+  }
+
+  // Past the end only the results of calls still open are awaited.
+  private addReport(row: Row): void {
+    const report = readReport(row)
+    if (report === undefined || this.isLastReached || this.reportIds.has(report.id)) return
+
+    this.reportIds.add(report.id)
+    this.parts.push(TEXTS.reportLabel, report.text)
+    if (report.id === this.last) this.isLastReached = true
   }
 
   private addAssistantBlock(block: Block, replyId: string | undefined): void {
@@ -176,7 +217,7 @@ class Replay {
 
     this.answered.add(id)
     this.parts.push(TEXTS.buildResultLabel(tool, block.is_error === true), getBlockText(block).replace(ANY_CONTEXT_LINE_PATTERN, ''))
-    if (id === this.last) this.isLastAnswered = true
+    if (id === this.last) this.isLastReached = true
   }
 }
 

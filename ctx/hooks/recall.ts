@@ -7,7 +7,7 @@ import { getSessionTranscript, MAX_SCAN_BYTES, scanTranscriptLines, TranscriptEr
 import { accountRecall } from './usage'
 
 const MATCH_LEAD_CHARS = 40
-// A note's id is the first and the last call it condensed; a hidden output's id is its own call, which holds no dots.
+// A note's id is the first and the last call or report it condensed; a hidden output's id is its own call, which holds no dots.
 const CUT_ID_PATTERN = /^([^.]+)\.\.([^.]+)$/
 
 // The input is called `id` because `tool_use_id` is reserved in a tool call's input.

@@ -6,6 +6,10 @@ type Scan = { scannedMiB: number; totalMiB: number }
 
 const STATE_HEADER = "[Where the work stands, written by the assistant at compaction; these are not the user's words.]"
 
+// The notification of a background task as Claude Code writes it into a user row; the two groups are its ids.
+const REPORT_PATTERN = /^<task-notification>\n<task-id>([^\s.<]+)<\/task-id>\n<tool-use-id>([^\s.<]+)<\/tool-use-id>\n[\s\S]*<\/task-notification>\s*$/
+export const REPORT_END = '</task-notification>'
+
 // Every string the model reads. The tool names are literals in register.ts.
 export const TEXTS = {
   recallDescription: [
@@ -35,8 +39,8 @@ export const TEXTS = {
   contextLinePattern: /\n\[context: \d+k of \d+k tokens\]$/,
   buildContextLine: (tokens: number, window: number) => `[context: ${kilo(tokens)}k of ${kilo(window)}k tokens]`,
   // What a unit of the history is called in the list; `openStep` has an unpaired call or result.
-  kinds: { step: 'step', openStep: 'fixed step', user: 'user', note: 'note', state: 'state' },
-  // The whole header line of a note row; the two groups are the ids of the first and the last call it replaced.
+  kinds: { step: 'step', openStep: 'fixed step', user: 'user', report: 'report', note: 'note', state: 'state' },
+  // The whole header line of a note row; the two groups are the ids of the first and the last call or report it replaced.
   notePattern: /^\[Condensed by the assistant: my own note about my earlier work, not the user's words\. Originals: recall id ([^\s.]+)\.\.([^\s.]+)\.\]\n/,
   buildNote: ({ id, note }: { id: string; note: string }) => `[Condensed by the assistant: my own note about my earlier work, not the user's words. Originals: recall id ${id}.]\n${note}`,
   // The whole header line of a state note.
@@ -44,6 +48,7 @@ export const TEXTS = {
   buildState: (state: string) => `${STATE_HEADER}\n${state}`,
   // The lines of a recalled stretch of work.
   textLabel: '[assistant]',
+  reportLabel: '[task report]',
   buildCallLabel: (tool: string) => `[call ${tool}]`,
   buildResultLabel: (tool: string, isError: boolean) => `[${isError ? 'error' : 'result'} of ${tool}]`,
   buildForkPrompt: (rows: { number: number; kind: string; size: number; label: string }[], guidance?: string) =>
@@ -54,7 +59,8 @@ export const TEXTS = {
       ...rows.map(row => `${row.number} | ${row.kind} | ${row.size} chars | ${row.label}`),
       '',
       'Cut finished subtasks, dead ends and superseded attempts. A note says what was tried, what came out and why, with the exact names, numbers, paths and decisions that later work needs. Leave the work in progress uncut. User units stay where they are, so do not repeat their words.',
-      '"cuts": ranges of units, both ends included, each replaced by its note, shorter than what it replaces. A range holds a step or a note, never a fixed step; ranges do not overlap. Cutting an earlier note folds it into the new one.',
+      'A report is the result of a background task you started, not the user\'s words. Cut the finished ones you have already used, and keep in the note the findings and decisions that later work needs.',
+      '"cuts": ranges of units, both ends included, each replaced by its note, shorter than what it replaces. A range holds a step, a note or a report, never a fixed step; ranges do not overlap. Cutting an earlier note folds it into the new one.',
       `"hide": steps outside the cuts whose outputs over ${MIN_OUTPUT_CHARS} chars can become stubs.`,
       '"state": the current goal, the open hypothesis and why, the next step.',
       'If the history is still too large afterwards, all of it may be summarized.',
@@ -109,4 +115,13 @@ export function matchNote(text: string): RegExpExecArray | undefined {
 
 export function isStateText(text: string): boolean {
   return FORMATS.some(format => text.startsWith(`${format.stateHeader}\n`))
+}
+
+// The id of a row that is one notification and nothing else: task ids and call ids repeat, their pair does not.
+export function getReportId(text: string): string | undefined {
+  const match = REPORT_PATTERN.exec(text)
+  // A second closing tag means words or another notification may stand between the two.
+  if (match === null || text.indexOf(REPORT_END) !== text.lastIndexOf(REPORT_END)) return undefined
+
+  return `${match[1]}@${match[2]}`
 }

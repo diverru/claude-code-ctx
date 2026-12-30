@@ -112,6 +112,17 @@ their transcripts and debug logs.
 - One account got no idle compaction in any of ten pauses of over an hour with more than 200k tokens, from 2026-12-22 on. It
   began before the mod was installed there and on 2.1.341; the other account, with the same settings, still got them. The cause is unknown.
 
+## What the kept user text holds (2026-12-29)
+
+Over 133 compactions of one user's week:
+
+- Of the user-side text they kept, 62% was background task notifications (mostly final reports of subagents), 17% messages of
+  other agents, 15% the person's own messages and 6% other inserts. Notifications were 36% of all characters kept.
+- Claude Code writes a notification as a user row, so keeping user rows word for word kept them all.
+- All 3759 kept copies of notifications had an original row with the same text in the transcript, so recall can give them back.
+- A task id repeats (a resumed subagent reports several times). The pair of task id and tool-use id was unique in 1379 of
+  1379 notifications that had both; a few have no tool-use id.
+
 ## Open questions
 
 - Savings over a long real session and how often the model recalls a hidden output are not measured.
