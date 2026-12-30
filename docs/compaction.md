@@ -141,6 +141,11 @@ compaction without the model being told. Over 140 compactions of the mod:
   unchanged, the message stayed; stubbed (1 case), it was gone.
 - Every prompt not written by a person carries its own envelope (`<agent-message>`, `<task-notification>`), so its text is
   safe as a user row.
+- Claude's own compaction may keep a segment before its `compact_boundary` row (`preservedSegment`) without writing it
+  again; none of 264 such rows held a queued row. The mod's compactions write what they keep again after the boundary.
+- A queued row behind a user row that is neither a tool result nor meta travels with that row, so the mod anchors it to no
+  result; a meta row (a skill's text after its result) does not carry it off the result. A restored row goes to the first
+  unit end, from its anchor's unit on, where no earlier call is answered at or after it.
 - In 6 of 108 compactions with such messages one lay more than 16 MiB from the end of the transcript, the farthest 29.5 MiB.
 
 ## Open questions

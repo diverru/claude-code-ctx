@@ -49,16 +49,18 @@ notes of its own and hides old large tool outputs.
   engine's grouping of parallel tool_use rows). A changed message loses its engine `handle`; every other one keeps it.
 - The engine keeps a queued message only with the row before it, so the edit gives back those it would drop. The tail
   scan collects the `queued_command` attachment rows of the current history (a `compact_boundary` row drops the earlier
-  ones: what the history keeps is written again after it), sidechain rows aside, each anchored to the last main-thread
-  tool result before it. When a cut removes the message holding that result or `hide` rebuilds it, the queued text
-  becomes a user row, word for word and without a header, at the end of the unit that holds the result; it moves on past
-  a step that cannot be cut and past a user row with tool results, so that it never parts a call from its result. At one
+  ones: what the mod's compaction keeps is written again after it; Claude's own may keep a segment before it, which then
+  counts as gone), sidechain rows aside. Each is anchored to the last main-thread tool result before it, unless a
+  main-thread user row that is neither a result nor meta stands between (the message travels with that row, which stays);
+  meta rows and assistant rows do not count. When a cut removes the message holding that result or `hide` rebuilds it,
+  the queued text becomes a user row, word for word and without a header, at the first unit end, from the unit that holds
+  the result on, where no earlier call is answered at or after it, so that it never parts a call from its result. At one
   place the restored rows stand before a note, then the state note. A message whose result stays untouched, is unknown or
   is pending gets no row, and neither does a prompt without text (of a prompt of blocks the text blocks count) or a task
   report with both ids whose result a cut removes: recall prints it under the note. A rebuilt result has no note, so
-  there the report comes back too. In the next compaction a restored row is a user unit. The history held these
-  characters before the edit, so `savedChars`, the size check and `charsBefore` (`userText` or what the text is) count
-  them there too.
+  there the report comes back too. In the next compaction a restored row is classified by its text: a user unit, and a
+  report restored beside a stub a report unit. The history held these characters before the edit, so `savedChars`, the
+  size check and `charsBefore` (`userText` or what the text is) count them there too.
 - With any change, one state note (current goal, open hypothesis, next step) stands right before the pending response (the fork
   has not seen that response, so the note must not read as newer than it), and the earlier state notes the fork saw are dropped.
   A reply with an empty state adds none and keeps the earlier one.
@@ -134,18 +136,18 @@ notes of its own and hides old large tool outputs.
 - The source is the session transcript file (`$.session.info().transcriptPath`), read through
   `$.fs` in 4 MiB byte ranges by `hooks/transcript.ts`. `$.session.messages` is not used: it holds only the rows since the
   last compaction. For an output id the tool takes the first `tool_result` row with the id that is not a stub.
-- For a note's id `hooks/replay.ts` renders the transcript from the step of the first call to the result of the last one: assistant
-  text, each call with its full input (a string input as it is, so it reads by lines), each result and each task report, each
-  under a label. Either end may be a report instead of a call: a stretch that starts on one takes no rows before it, and one
-  that ends on one waits for open results as after a last result. A report that came mid-turn is read from its attachment row,
-  also right behind the last row of the stretch; a queued message that is no task notification is not one.
-  Thinking, user words, sidechain rows, repeated uuids and repeated calls, results or reports are skipped, and so is a text the
-  same reply (`message.id`) already gave: a compaction writes the kept rows again under fresh uuids. So are the calls, replies
-  and reports of rows before the stretch, which such a copy can put inside it; call and reply ids are matched in the row text,
-  unparsed, and only a row that may be a report is parsed. The reply of the first call keeps the text rows right before that
-  call, and the texts it wrote earlier are left out too. The same paging applies.
-  Recall scans the first 512 MiB of the transcript (an original row is older than its stub), reads
-  through `getSessionTranscript`, and says so when it finds nothing in a larger file.
+- For a note's id `hooks/replay.ts` renders the transcript from the step of the first call to the result of the last one:
+  assistant text, each call with its full input (a string input as it is, so it reads by lines), each result and each
+  task report, each under a label. Either end may be a report instead of a call: a stretch that starts on one takes no
+  rows before it, and one that ends on one waits for open results as after a last result. A report that came mid-turn is
+  read from its attachment row, also right behind the last row of the stretch, meta rows between included; a queued
+  message that is no task notification is not one. Thinking, user words, sidechain rows, repeated uuids and repeated
+  calls, results or reports are skipped, and so is a text the same reply (`message.id`) already gave: a compaction writes
+  the kept rows again under fresh uuids. So are the calls, replies and reports of rows before the stretch, which such a
+  copy can put inside it; call and reply ids are matched in the row text, unparsed, and only a row that may be a report
+  is parsed. The reply of the first call keeps the text rows right before that call, and the texts it wrote earlier are
+  left out too. The same paging applies. Recall scans the first 512 MiB of the transcript (an original row is older than
+  its stub), reads through `getSessionTranscript`, and says so when it finds nothing in a larger file.
 - A stub and a note promise the tool, so before the units are built the compaction calls `validateTranscriptForRecall`:
   the transcript path must be set and the file not over 512 MiB, otherwise nothing is changed.
 - An unknown id, bad input or a missing transcript gives an error result, never a throw.

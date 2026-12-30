@@ -8,24 +8,30 @@ const TAIL_BYTES = 32 * 1024 * 1024
 // Marks that only say which lines to parse: the parsed row's own type decides.
 const QUEUED_MARK = '"type":"queued_command"'
 const BOUNDARY_MARK = '"subtype":"compact_boundary"'
-const RESULT_MARK = '"type":"tool_result"'
-const SIDECHAIN_MARK = '"isSidechain":true'
 
 // A message that reached the model while it worked: the compaction hook is not shown it, and the engine keeps it only
-// with the row before it. `anchor`: the last tool result of the main conversation written before it.
+// with the row before it. `anchor`: the tool result of the main conversation it was written behind, meta rows aside.
 export type Queued = { anchor: string; text: string }
 export type Tail = { lastCalls: Set<string>; queued: Queued[] }
 
-function readLastResultId(line: string): string | undefined {
-  const row = parseRow(line)
+// The last tool result before the end of these user rows, unless a later row carries what follows it: a user row of
+// the main conversation that is neither a result nor a meta row stays in the history with the message behind it.
+function readAnchor(userLines: readonly string[]): string | undefined {
+  for (let index = userLines.length - 1; index >= 0; index--) {
+    const row = parseRow(userLines[index]!)
+    if (row?.type !== 'user') continue
+    const result = getBlocks(row).findLast(block => block.type === 'tool_result')
+    if (result !== undefined) return result.tool_use_id
+    if (row.isMeta !== true) return undefined
+  }
 
-  return row?.type === 'user' ? getBlocks(row).findLast(block => block.type === 'tool_result')?.tool_use_id : undefined
+  return undefined
 }
 
-function readQueued(row: Row, resultLine: string | undefined): Queued | undefined {
+function readQueued(row: Row, userLines: readonly string[]): Queued | undefined {
   const text = getBlockText({ content: row.attachment?.prompt })
-  if (resultLine === undefined || text === '') return undefined
-  const anchor = readLastResultId(resultLine)
+  if (text === '') return undefined
+  const anchor = readAnchor(userLines)
 
   return anchor === undefined ? undefined : { anchor, text }
 }
@@ -52,21 +58,25 @@ function collectLastCalls(lines: string[]): Set<string> {
 export async function readTail($: EngineInterface, file: TranscriptFile): Promise<Tail> {
   const replyLines: string[] = []
   const queued: Queued[] = []
-  // The last row with a tool result, parsed only when a queued message follows it.
-  let resultLine: string | undefined
+  // Parsed from the end only when a queued message follows.
+  const userLines: string[] = []
   const visit = (line: string): boolean => {
     if (line.includes(QUEUED_MARK) || line.includes(BOUNDARY_MARK)) {
       const row = parseRow(line)
-      // The history starts anew here: what it keeps is written again after this row.
-      if (row?.type === 'system' && row.subtype === 'compact_boundary') queued.length = 0
+      // The history starts anew here: what the mod's compaction keeps is written again after this row. Claude's own may
+      // keep a segment before it, which then counts as gone.
+      if (row?.type === 'system' && row.subtype === 'compact_boundary') {
+        queued.length = 0
+        userLines.length = 0
+      }
       if (row?.type === 'attachment' && row.attachment?.type === 'queued_command') {
-        const message = readQueued(row, resultLine)
+        const message = readQueued(row, userLines)
         if (message !== undefined) queued.push(message)
       }
     }
     const type = getRowType(line)
     if (type === 'assistant') replyLines.push(line)
-    else if (type === 'user' && line.includes(RESULT_MARK) && !(line.includes(SIDECHAIN_MARK) && parseRow(line) === undefined)) resultLine = line
+    else if (type === 'user') userLines.push(line)
 
     return false
   }

@@ -16,6 +16,7 @@ export type Row = {
   subtype?: string
   uuid?: string
   isSidechain?: boolean
+  isMeta?: boolean
   message?: { id?: string; content?: unknown }
   attachment?: { type?: string; commandMode?: string; prompt?: unknown }
 }
@@ -188,8 +189,9 @@ class Replay {
       return
     }
     if (row.type !== 'assistant' && row.type !== 'user') return
-    // Past the end an assistant row opens the next step, and with no call open so does any conversation row.
-    if (this.isLastReached && (row.type === 'assistant' || this.answered.size === this.tools.size)) {
+    // Past the end an assistant row opens the next step, and with no call open so does a conversation row that is no
+    // meta row: what was queued may stand behind one, such as a skill's text after its result.
+    if (this.isLastReached && (row.type === 'assistant' || (row.isMeta !== true && this.answered.size === this.tools.size))) {
       this.isDone = true
       return
     }

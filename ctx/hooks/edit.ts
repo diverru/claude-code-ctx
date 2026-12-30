@@ -109,13 +109,13 @@ function hideInMessage(message: SessionMessage, stubs: Map<string, string>): Ses
   return changed
 }
 
-// The queued messages the edit would drop, as user rows by the index of the message each stands before: the end of the
-// unit that answers the call before it, moved on while a row there would part a call from its result.
+// The queued messages the edit would drop, as user rows by the index of the message each stands before: the first unit
+// end from the anchor's unit on where no earlier call is answered at or after it.
 function placeQueued(messages: readonly SessionMessage[], units: readonly Unit[], queued: readonly Queued[], removed: ReadonlySet<number>, stubs: Map<string, string>): Map<number, SessionMessage[]> {
   const read = messages.slice(0, units.at(-1)?.end ?? 0)
   const answeredAt = new Map(read.flatMap((message, at) => (message.toolResults ?? []).map(result => [result.tool_use_id, at] as const)))
-  const isParting = (unit: Unit | undefined) =>
-    unit !== undefined && (unit.kind === 'step' ? !unit.isClosed : (messages[unit.start]!.toolResults?.length ?? 0) > 0)
+  const calls = read.flatMap((message, from) => message.toolUses.map(use => ({ from, to: answeredAt.get(use.tool_use_id) ?? -1 })))
+  const isParting = (end: number) => calls.some(({ from, to }) => from < end && to >= end)
   const placed = new Map<number, SessionMessage[]>()
   for (const { anchor, text } of queued) {
     const at = answeredAt.get(anchor)
@@ -123,9 +123,7 @@ function placeQueued(messages: readonly SessionMessage[], units: readonly Unit[]
     if (at === undefined || (!removed.has(at) && hideInMessage(messages[at]!, stubs) === messages[at])) continue
     // A cut's note leads recall to a task report; nothing leads there from a stub.
     if (removed.has(at) && getReportId(text) !== undefined) continue
-    let index = units.findIndex(unit => at < unit.end)
-    while (isParting(units[index + 1])) index++
-    const { end } = units[index]!
+    const { end } = units.find(unit => at < unit.end && !isParting(unit.end))!
     placed.set(end, [...(placed.get(end) ?? []), { role: 'user', text, toolUses: [] }])
   }
 
