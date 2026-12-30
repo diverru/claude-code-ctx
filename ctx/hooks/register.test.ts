@@ -661,7 +661,7 @@ test('ledger: a compaction that stands writes one line with its numbers and the 
     fork: { input: 11, cacheRead: 22, cacheWrite: 33, output: 44 },
   })
   expect(Date.parse(lines[0].timestamp)).not.toBeNaN()
-  expect(Object.keys(lines[0]).sort()).toEqual(['charsAfter', 'charsBefore', 'contextTokens', 'cutSteps', 'cuts', 'droppedCuts', 'event', 'fork', 'forkMilliseconds', 'hidden', 'isSummarized', 'noteChars', 'offered', 'outcome', 'proposedCuts', 'savedChars', 'sessionId', 'timestamp', 'transcriptPath', 'trigger', 'window'])
+  expect(Object.keys(lines[0]).sort()).toEqual(['charsAfter', 'charsBefore', 'contextTokens', 'cutReports', 'cutSteps', 'cuts', 'droppedCuts', 'event', 'fork', 'forkMilliseconds', 'hidden', 'isSummarized', 'noteChars', 'offered', 'outcome', 'proposedCuts', 'savedChars', 'sessionId', 'timestamp', 'transcriptPath', 'trigger', 'window'])
 })
 
 test('ledger: a history handed to core is recorded as core', async ($, on) => {
@@ -1545,7 +1545,12 @@ test('reports: a cut removes the reports in it, user words stay and the note id 
 
   expect(out.messages).toEqual([messages[0], noteOf('t1..a1@toolu_b'), messages[4], STATE, done])
   expect(seen.logs[0]).toContain('cut 1 steps and 2 reports into 1 notes')
-  expect(compactionLines(seen.files)[0]).toMatchObject({ outcome: 'stands', cuts: 1, cutSteps: 1 })
+  const line = compactionLines(seen.files)[0]
+  expect(line).toMatchObject({ outcome: 'stands', cuts: 1, cutSteps: 1, cutReports: 2 })
+  // A report is counted apart from the user's words.
+  const reportChars = REPORT.text.length + report('a1', 'toolu_b').text.length
+  expect(line.charsBefore).toMatchObject({ reports: reportChars, userText: 'start'.length + 'go on'.length })
+  expect(line.charsAfter).toMatchObject({ reports: 0, userText: 'start'.length + 'go on'.length })
 })
 
 test('reports: a cut may hold only reports, and a step without a call at its edge stays', async ($, on) => {
@@ -1592,4 +1597,17 @@ test('reports: the fork prompt says what a report is and lets a range hold one',
   expect(seen.forks[0]).toContain("A report is the result of a background task you started, not the user's words.")
   expect(seen.forks[0]).toContain('A range holds a step, a note or a report')
   expect(seen.forks[0]).toContain('User units stay where they are')
+})
+
+test('reports: reports cut by two compactions with no request between them add up', async ($, on) => {
+  const reply = decide({ cuts: [cut(2, 2)] })
+  const { step, compact, totals } = await accounted($, on, 'totals-reports', [[90_000, 10_000], [20_000, 55_000]], { reply: { ...reply, usage: SCENARIO_FORK } })
+
+  await step()
+  await compact([user('start'), REPORT, done])
+  await compact([user('start'), report('a2', 'toolu_b'), done])
+  await step()
+
+  expect(totals().compactions).toHaveLength(1)
+  expect(totals().compactions[0]).toMatchObject({ cuts: 2, cutSteps: 0, cutReports: 2 })
 })

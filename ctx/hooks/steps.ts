@@ -54,11 +54,11 @@ export function countChars(messages: readonly SessionMessage[]): number {
   return chars
 }
 
-export type KindChars = { steps: number; toolOutputs: number; toolInputs: number; userText: number; notes: number; state: number }
+export type KindChars = { steps: number; toolOutputs: number; toolInputs: number; userText: number; reports: number; notes: number; state: number }
 
 // The same characters `countChars` counts, by what they are.
 export function countKindChars(messages: readonly SessionMessage[]): KindChars {
-  const chars: KindChars = { steps: 0, toolOutputs: 0, toolInputs: 0, userText: 0, notes: 0, state: 0 }
+  const chars: KindChars = { steps: 0, toolOutputs: 0, toolInputs: 0, userText: 0, reports: 0, notes: 0, state: 0 }
 
   for (const message of messages) {
     chars.toolInputs += message.toolUses.reduce((sum, use) => sum + JSON.stringify(use.input).length, 0)
@@ -111,40 +111,44 @@ function buildStep(messages: readonly SessionMessage[], start: number, end: numb
   }
 }
 
-// The mod writes its notes and its state note as user rows without results, so no other row is taken for one.
-const isModRow = (message: SessionMessage): boolean => message.role === 'user' && (message.toolResults?.length ?? 0) === 0
+// Only such a row can be a note, a state note or a task report: beside tool results the same text is the user's.
+const isUserRowWithoutResults = (message: SessionMessage): boolean => message.role === 'user' && (message.toolResults?.length ?? 0) === 0
 
-function getTextKind(message: SessionMessage): 'steps' | 'userText' | 'notes' | 'state' {
+// What a row's own text is, and the unit a user row of it makes.
+const UNIT_KINDS = { steps: 'step', userText: 'user', reports: 'report', notes: 'note', state: 'state' } as const
+
+function getTextKind(message: SessionMessage): keyof typeof UNIT_KINDS {
   if (message.role === 'assistant') return 'steps'
-  if (!isModRow(message)) return 'userText'
+  if (!isUserRowWithoutResults(message)) return 'userText'
   if (matchNote(message.text) !== undefined) return 'notes'
+  if (isStateText(message.text)) return 'state'
 
-  return isStateText(message.text) ? 'state' : 'userText'
+  return getReportId(message.text) === undefined ? 'userText' : 'reports'
 }
 
-function buildReportUnit(message: SessionMessage, index: number, id: string): Unit {
-  return {
-    kind: 'report',
-    start: index,
-    end: index + 1,
-    isClosed: true,
-    callIds: [],
-    ids: { first: id, last: id },
-    chars: countChars([message]),
-    label: getListHead(SUMMARY_PATTERN.exec(message.text)?.[1] ?? message.text),
+// A report is recalled by its own id, a note by the ids of what it replaced.
+function getRowIds(text: string, kind: Unit['kind']): RecallIds | undefined {
+  if (kind === 'report') {
+    const id = getReportId(text)!
+    return { first: id, last: id }
   }
+  if (kind !== 'note') return undefined
+  const note = matchNote(text)!
+
+  return { first: note[1]!, last: note[2]! }
+}
+
+// What the list shows of a row: a note or a state opens with a fixed header line, a report names itself in its summary.
+function getRowContent(text: string, kind: Unit['kind']): string {
+  if (kind === 'user') return text
+  if (kind === 'report') return SUMMARY_PATTERN.exec(text)?.[1] ?? text
+
+  return text.slice(text.indexOf('\n') + 1)
 }
 
 // A row with text of its own: the user's words, a task report, an earlier note of this mod or its state note.
 function buildTextUnit(message: SessionMessage, index: number): Unit {
-  const reportId = isModRow(message) ? getReportId(message.text) : undefined
-  if (reportId !== undefined) return buildReportUnit(message, index, reportId)
-
-  const textKind = getTextKind(message)
-  const note = textKind === 'notes' ? matchNote(message.text) : undefined
-  const kind = textKind === 'notes' ? 'note' : textKind === 'state' ? 'state' : 'user'
-  // A note or a state opens with its fixed header line; the list shows what follows it.
-  const content = kind === 'user' ? message.text : message.text.slice(message.text.indexOf('\n') + 1)
+  const kind = UNIT_KINDS[getTextKind(message)]
 
   return {
     kind,
@@ -152,9 +156,9 @@ function buildTextUnit(message: SessionMessage, index: number): Unit {
     end: index + 1,
     isClosed: true,
     callIds: [],
-    ids: note === undefined ? undefined : { first: note[1]!, last: note[2]! },
+    ids: getRowIds(message.text, kind),
     chars: countChars([message]),
-    label: getListHead(content),
+    label: getListHead(getRowContent(message.text, kind)),
   }
 }
 

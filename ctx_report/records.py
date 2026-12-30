@@ -21,6 +21,7 @@ class KindCharsRecord(ExternalRecord):
     tool_outputs: int = Field(alias="toolOutputs")
     tool_inputs: int = Field(alias="toolInputs")
     user_text: int = Field(alias="userText")
+    reports: int = 0
     notes: int
     state: int
 
@@ -41,6 +42,7 @@ class CompactionRecord(LedgerLine):
     offered: int
     cuts: int | None = None
     cut_steps: int | None = Field(None, alias="cutSteps")
+    cut_reports: int = Field(0, alias="cutReports")
     note_chars: int | None = Field(None, alias="noteChars")
     proposed_cuts: int | None = Field(None, alias="proposedCuts")
     dropped_cuts: int | None = Field(None, alias="droppedCuts")

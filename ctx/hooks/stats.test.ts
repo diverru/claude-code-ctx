@@ -29,6 +29,7 @@ const compaction = (days: number, extra: Record<string, unknown> = {}) => ({
   hidden: 1,
   savedChars: 400_000,
   cutSteps: 5,
+  cutReports: 3,
   cuts: 2,
   fork: { input: 1000, cacheRead: 100_000, cacheWrite: 2000, output: 3000 },
   forkModel: OPUS,
@@ -154,7 +155,7 @@ test('stats: a compaction with no request after it stays out of the sizes and th
   const full = await run($, 'full')
   const rows = full.split('\n').filter(line => line.startsWith('aaaaaaaa')).map(line => line.trim().split(/\s{2,}/))
 
-  expect(rows.map(row => [row[2], row[8], ...row.slice(-3)])).toEqual([['auto', '210000', '$3.90', '$1.85', '$3.60'], ['agent', '-', '-', '-', '-']])
+  expect(rows.map(row => [row[2], row[9], ...row.slice(-3)])).toEqual([['auto', '210000', '$3.90', '$1.85', '$3.60'], ['agent', '-', '-', '-', '-']])
   expect(cells(full, 'total ')?.slice(-3)).toEqual(['$3.90', '$1.85', '$3.60'])
   expect(full).toContain('- = no request after it; the total leaves it out.')
   expect(full).not.toContain('unknown = ')
@@ -272,15 +273,15 @@ test('stats: the full tables show each compaction, the breaks and the days in do
   const rows = lines.filter(line => line.startsWith('aaaaaaaa')).map(line => line.trim().split(/\s{2,}/).slice(2))
   // The fork, the first request and 20 later ones, one of them cold; Claude's own and none for the same requests.
   expect(rows).toEqual([
-    ['auto', '5', '2', '1', '100000', '300000', '210000', '21', '6000', '100000', '$3.90', '$1.85', '$3.60'],
-    ['hand', '5', '2', '1', '100000', '300000', '210000', '4', '6000', '100000', '$1.66', '$0.78', '$0.24'],
+    ['auto', '5', '3', '2', '1', '100000', '300000', '210000', '21', '6000', '100000', '$3.90', '$1.85', '$3.60'],
+    ['hand', '5', '3', '2', '1', '100000', '300000', '210000', '4', '6000', '100000', '$1.66', '$0.78', '$0.24'],
   ])
-  expect(cells(text, 'dddddddd')?.slice(2)).toEqual(['auto', 'unknown', 'unknown', '3', '2000', 'unknown', 'unknown', 'unknown', '60', '1000', 'unknown', 'unknown', 'unknown'])
+  expect(cells(text, 'dddddddd')?.slice(2)).toEqual(['auto', 'unknown', '0', 'unknown', '3', '2000', 'unknown', 'unknown', 'unknown', '60', '1000', 'unknown', 'unknown', 'unknown'])
   expect(text).toContain('unknown = not recorded or no price; the total leaves it out.')
   expect(text).toContain("Handed to Claude's own summary: 1")
   expect(lines[0]).toBe('Context mod: all sessions of all accounts on this install, last 30 days')
   expect(text).toContain('Per day (all main conversations, cost at API prices)')
-  expect(cells(text, 'total ')).toEqual(['total', '3 stood', '10', '4', '5', '202000', '12060', '201000', '$5.57', '$2.63', '$3.84'])
+  expect(cells(text, 'total ')).toEqual(['total', '3 stood', '10', '6', '4', '5', '202000', '12060', '201000', '$5.57', '$2.63', '$3.84'])
   expect(text).toContain('Forks that installed nothing: 1, $0.10; not in the table.')
   expect(cells(text, 'pause over an hour')).toEqual(['pause over an hour', '1', '80000', '$0.62'])
   expect(cells(text, 'history condensed or compacted')).toEqual(['history condensed or compacted', '2', '1000', '<$0.01'])

@@ -6,8 +6,8 @@ type Scan = { scannedMiB: number; totalMiB: number }
 
 const STATE_HEADER = "[Where the work stands, written by the assistant at compaction; these are not the user's words.]"
 
-// The notification of a background task as Claude Code writes it into a user row; the two groups are its ids.
-const REPORT_PATTERN = /^<task-notification>\n<task-id>([^\s.<]+)<\/task-id>\n<tool-use-id>([^\s.<]+)<\/tool-use-id>\n[\s\S]*<\/task-notification>\s*$/
+// The notification of a background task as Claude Code writes it; the two groups are its ids.
+const REPORT_PATTERN = /^<task-notification>\n<task-id>([^\s.<]+)<\/task-id>\n<tool-use-id>([^\s.<@]+)<\/tool-use-id>\n[\s\S]*<\/task-notification>\s*$/
 export const REPORT_END = '</task-notification>'
 
 // Every string the model reads. The tool names are literals in register.ts.
@@ -124,4 +124,9 @@ export function getReportId(text: string): string | undefined {
   if (match === null || text.indexOf(REPORT_END) !== text.lastIndexOf(REPORT_END)) return undefined
 
   return `${match[1]}@${match[2]}`
+}
+
+// The call a recall end names: a call id as it is, a report id `<task-id>@<tool-use-id>` by its second half.
+export function getCallId(id: string): string {
+  return id.slice(id.lastIndexOf('@') + 1)
 }

@@ -194,7 +194,7 @@ export const register: Register = on => {
     // Core and `next` never get anything but a non-empty list.
     const messages = Array.isArray(e.messages) ? e.messages : await $.session.messages().catch(() => undefined)
     if (messages === undefined || messages.length === 0) {
-      await recordEvent($, { event: 'compaction', transcriptPath: '', trigger, outcome: 'skip', isSummarized: false, offered: 0, hidden: 0, savedChars: 0, cuts: 0, cutSteps: 0, noteChars: 0, droppedCuts: 0 })
+      await recordEvent($, { event: 'compaction', transcriptPath: '', trigger, outcome: 'skip', isSummarized: false, offered: 0, hidden: 0, savedChars: 0, cuts: 0, cutSteps: 0, cutReports: 0, noteChars: 0, droppedCuts: 0 })
 
       return { skip: 'the compaction holds no messages' }
     }
@@ -223,6 +223,7 @@ export const register: Register = on => {
         savedChars: applied?.savedChars ?? 0,
         cuts: applied?.cutCount ?? 0,
         cutSteps: applied?.cutStepCount ?? 0,
+        cutReports: applied?.cutReportCount ?? 0,
         fork: trace.fork,
       }
       // Before the ledger line: a session without totals starts from its ledger, which must not hold this one yet.

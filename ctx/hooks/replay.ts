@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { ANY_CONTEXT_LINE_PATTERN, getReportId, REPORT_END, TEXTS } from './texts'
+import { ANY_CONTEXT_LINE_PATTERN, getCallId, getReportId, REPORT_END, TEXTS } from './texts'
 import { scanTranscriptLines, type TranscriptFile } from './transcript'
 
 // The conversation rows kept while the first call is looked for: its step's own text rows stand right before it.
@@ -11,7 +11,13 @@ const ROW_TYPES = ['assistant', 'user', 'progress']
 const ROW_ID_PATTERN = /"id":"([^"]+)"/g
 
 export type Block = { type?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; content?: unknown; text?: unknown; is_error?: boolean }
-type Row = { type?: string; uuid?: string; isSidechain?: boolean; message?: { id?: string; content?: unknown } }
+type Row = {
+  type?: string
+  uuid?: string
+  isSidechain?: boolean
+  message?: { id?: string; content?: unknown }
+  attachment?: { commandMode?: string; prompt?: unknown }
+}
 
 export function getBlockText(block: Block): string {
   if (typeof block.content === 'string') return block.content
@@ -47,10 +53,17 @@ export const getBlocks = (row: Row): Block[] => (Array.isArray(row.message?.cont
 
 type Report = { id: string; text: string }
 
-// A task report is a user row whose content is the notification as a string.
+// Between turns a notification is a user row; one that arrives while the model works is a queued command.
+function readNotification(row: Row): unknown {
+  if (row.type === 'user') return row.message?.content
+  if (row.type !== 'attachment' || row.attachment?.commandMode !== 'task-notification') return undefined
+
+  return row.attachment.prompt
+}
+
 function readReport(row: Row): Report | undefined {
-  const text = row.message?.content
-  if (row.type !== 'user' || typeof text !== 'string') return undefined
+  const text = readNotification(row)
+  if (typeof text !== 'string') return undefined
   const id = getReportId(text)
 
   return id === undefined ? undefined : { id, text }
@@ -80,11 +93,14 @@ class Replay {
   private isStarted = false
   private isLastReached = false
   private isDone = false
+  private readonly firstCallId: string
 
   constructor(
     private readonly first: string,
     private readonly last: string,
-  ) {}
+  ) {
+    this.firstCallId = getCallId(first)
+  }
 
   // Undefined when the transcript does not hold both ends of the stretch.
   get text(): string | undefined {
@@ -100,12 +116,11 @@ class Replay {
   }
 
   private findStart(line: string): void {
-    // A report id is not in its row as one string; its second half, the call id, is.
-    const row = line.includes(this.first.slice(this.first.indexOf('@') + 1)) ? parseRow(line) : undefined
+    // A report id is not in its row as one string; the call id in it is.
+    const row = line.includes(this.firstCallId) ? parseRow(line) : undefined
     // A report starts its own stretch: no reply wrote rows for it.
     if (row !== undefined && readReport(row)?.id === this.first) {
-      this.isStarted = true
-      this.addRow(row)
+      this.start([row])
       return
     }
     if (row?.type !== 'assistant' || !getBlocks(row).some(block => block.type === 'tool_use' && block.id === this.first)) {
@@ -118,10 +133,14 @@ class Replay {
       if (earlier?.type === 'user') break
       if (earlier?.type === 'assistant') before.unshift(earlier)
     }
-    this.lead = []
     this.firstReplyId = row.message?.id
+    this.start([...before, row])
+  }
+
+  private start(rows: Row[]): void {
     this.isStarted = true
-    for (const each of [...before, row]) this.addRow(each)
+    this.lead = []
+    for (const row of rows) this.addRow(row)
     // Only now, so that a lead row repeating an earlier text of its reply still reads.
     this.markEarlierTexts()
   }
@@ -141,15 +160,13 @@ class Replay {
 
   // Progress rows carry messages of their own; they and every other kind of row are passed over.
   private remember(line: string): void {
+    this.rememberReport(line)
     const type = getRowType(line)
     if (type !== 'assistant' && type !== 'user') return
 
     this.lead.push(line)
     if (this.lead.length > LEAD_LINES) this.lead.shift()
-    if (type !== 'assistant') {
-      this.rememberReport(line)
-      return
-    }
+    if (type !== 'assistant') return
 
     this.replyLines.push(line)
     if (this.replyLines.length > REPLY_LINES) this.replyLines.shift()
@@ -164,9 +181,14 @@ class Replay {
   }
 
   private addRow(row: Row | undefined): void {
-    if (row === undefined || (row.type !== 'assistant' && row.type !== 'user')) return
-    // An assistant row after the last result or report opens the next step.
-    if (row.type === 'assistant' && this.isLastReached) {
+    if (row === undefined) return
+    if (row.type === 'attachment') {
+      this.addReport(row)
+      return
+    }
+    if (row.type !== 'assistant' && row.type !== 'user') return
+    // Past the end an assistant row opens the next step, and with no call open so does any conversation row.
+    if (this.isLastReached && (row.type === 'assistant' || this.answered.size === this.tools.size)) {
       this.isDone = true
       return
     }
@@ -179,13 +201,14 @@ class Replay {
       else this.addResultBlock(block)
     }
     this.addReport(row)
-    if (this.isLastReached && this.answered.size === this.tools.size) this.isDone = true
   }
 
-  // Past the end only the results of calls still open are awaited.
+  // A queued report travels with the row before it, so one right behind the last row belongs to the stretch. A user
+  // row there is a unit of its own.
   private addReport(row: Row): void {
     const report = readReport(row)
-    if (report === undefined || this.isLastReached || this.reportIds.has(report.id)) return
+    if (report === undefined || this.reportIds.has(report.id)) return
+    if (this.isLastReached && row.type === 'user') return
 
     this.reportIds.add(report.id)
     this.parts.push(TEXTS.reportLabel, report.text)
@@ -221,7 +244,7 @@ class Replay {
   }
 }
 
-export async function findSteps($: EngineInterface, file: TranscriptFile, first: string, last: string): Promise<string | undefined> {
+export async function findStretch($: EngineInterface, file: TranscriptFile, first: string, last: string): Promise<string | undefined> {
   const replay = new Replay(first, last)
   await scanTranscriptLines($, file, line => replay.addLine(line))
 

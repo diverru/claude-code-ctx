@@ -36,6 +36,7 @@ export type LedgerFields =
       // Lines of earlier versions lack these four.
       cuts: number
       cutSteps: number
+      cutReports: number
       noteChars: number
       // Cuts of the reply that could not be applied, whatever the outcome.
       droppedCuts: number

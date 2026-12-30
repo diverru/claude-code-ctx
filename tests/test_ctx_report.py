@@ -247,7 +247,32 @@ class ContextReportTest(unittest.TestCase):
         self.assertIn("## Compactions of the mod that did not stand", text)
         self.assertRegex(text, r"\| kept \|.*\| no-candidates \| False \|")
         self.assertIn("| 123456 |", text)
-        self.assertIn("| 1/2/3/4/5/6 |", text)
+        # A line without the fields of a report holds none.
+        self.assertIn("| cutReports |", text.replace("cutSteps | ", ""))
+        self.assertIn("| 1/2/3/4/0/5/6 |", text)
+
+    def test_reports_cut_and_their_characters_are_shown(self):
+        world = self.world
+        path = world.write_transcript("told", [world.build_reply(0, read=0, write=5)])
+        chars = {
+            "steps": 1,
+            "toolOutputs": 2,
+            "toolInputs": 3,
+            "userText": 4,
+            "reports": 7,
+            "notes": 5,
+            "state": 6,
+        }
+        line = world.build_compaction(
+            1, path, cutSteps=3, cutReports=2, charsBefore=chars
+        )
+        world.write_ledger("told", [line])
+
+        text = world.run()
+
+        self.assertIn("- cutSteps: 3", text)
+        self.assertIn("- cutReports: 2", text)
+        self.assertIn("userText 4, reports 7, notes 5", text)
 
     def test_cache_expiry_is_judged_at_the_start_of_the_fork(self):
         world = self.world

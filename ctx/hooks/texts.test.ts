@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { ANY_CONTEXT_LINE_PATTERN, getReportId, isStateText, isStubText, matchNote, TEXTS } from './texts'
+import { ANY_CONTEXT_LINE_PATTERN, getCallId, getReportId, isStateText, isStubText, matchNote, TEXTS } from './texts'
 
 const rows = [{ number: 1, kind: 'step', size: 5000, label: 'Bash "cmd 1"' }]
 
@@ -64,7 +64,15 @@ test('texts: a report is one whole notification with both ids', () => {
 
   expect(getReportId(report)).toBe('a1@toolu_a')
   expect(getReportId(`${report}\n`)).toBe('a1@toolu_a')
-  for (const other of [` ${report}`, `${report} and?`, `${report}\n${report}`, report.replace('a1', 'a 1'), report.replace('toolu_a', 'toolu<a')]) {
+  for (const other of [` ${report}`, `${report} and?`, `${report}\n${report}`, report.replace('a1', 'a 1'), report.replace('toolu_a', 'toolu<a'), report.replace('toolu_a', 'toolu@a')]) {
     expect(getReportId(other)).toBeUndefined()
   }
+})
+
+test('texts: the call of a report id is what follows its last at sign, a call id is its own', () => {
+  const report = '<task-notification>\n<task-id>worker@team</task-id>\n<tool-use-id>toolu_a</tool-use-id>\n</task-notification>'
+
+  expect(getReportId(report)).toBe('worker@team@toolu_a')
+  expect(getCallId('worker@team@toolu_a')).toBe('toolu_a')
+  expect(getCallId('toolu_1')).toBe('toolu_1')
 })
