@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
-import { readLastReplyCalls } from './pending'
+import { readTail } from './pending'
 import { register } from './register'
-import { countChars } from './steps'
+import { countChars, splitUnits } from './steps'
 import { DATA_DIRECTORY, engine, SESSION_ID, startSession } from './test-support'
 import { evaluateCompaction } from './cost'
 import { TEXTS } from './texts'
@@ -1105,7 +1105,7 @@ test('pending: a reply row whose input holds fields like another row is still re
 })
 
 test('pending: a transcript over the tail is read only at its end and still gives the reply', async () => {
-  const filler = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't0', content: 'x'.repeat(17 * 2 ** 20) }] } })
+  const filler = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't0', content: 'x'.repeat(33 * 2 ** 20) }] } })
   const bytes = new TextEncoder().encode([filler, replyRow('m2', 't1'), replyRow('m2', 't2')].join('\n'))
   const offsets: number[] = []
   const read = async (_: string, { offset, length }: { offset: number; length: number }) => {
@@ -1114,10 +1114,10 @@ test('pending: a transcript over the tail is read only at its end and still give
     return { base64: bytes.subarray(offset, offset + length).toBase64() }
   }
 
-  const calls = await readLastReplyCalls({ fs: { read } } as any, { path: '/transcript', size: bytes.length })
+  const { lastCalls: calls } = await readTail({ fs: { read } } as any, { path: '/transcript', size: bytes.length })
 
-  const start = bytes.length - 16 * 2 ** 20
-  expect(offsets).toEqual([0, 1, 2, 3].map(chunk => start + chunk * 4 * 2 ** 20))
+  const start = bytes.length - 32 * 2 ** 20
+  expect(offsets).toEqual([0, 1, 2, 3, 4, 5, 6, 7].map(chunk => start + chunk * 4 * 2 ** 20))
   expect([...calls].sort()).toEqual(['t1', 't2'])
 })
 
@@ -1610,4 +1610,170 @@ test('reports: reports cut by two compactions with no request between them add u
 
   expect(totals().compactions).toHaveLength(1)
   expect(totals().compactions[0]).toMatchObject({ cuts: 2, cutSteps: 0, cutReports: 2 })
+})
+
+// Queued messages: they reached the model while it worked and stand in the transcript as attachment rows.
+const resultRow = (id: string, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ type: 'user', isSidechain: false, uuid: `r-${id}`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] }, ...extra })
+const queuedRow = (prompt: unknown, commandMode = 'prompt', extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ type: 'attachment', isSidechain: false, attachment: { type: 'queued_command', commandMode, prompt }, ...extra })
+const textRow = (text: string, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ type: 'user', isSidechain: false, uuid: `x-${text}`, message: { role: 'user', content: text }, ...extra })
+const boundaryRow = JSON.stringify({ type: 'system', subtype: 'compact_boundary', isSidechain: false })
+// The reply that ends `history`: it has no call.
+const lastReply = JSON.stringify({ type: 'assistant', isSidechain: false, uuid: 'u-done', message: { id: 'm-done', role: 'assistant', content: [{ type: 'text', text: 'done' }] } })
+const transcriptWith = (...rows: string[]) => [...rows, lastReply].join('\n')
+
+const WAIT = built('wait, check the logs first')
+const ALSO = built('<agent-message from="helper">the build is green</agent-message>')
+
+test('queued: a cut step gives its message back word for word, after the note, in order with user units', async ($, on) => {
+  const messages = [user('start'), ...step('t1'), user('mid'), ...step('t2'), done]
+  const transcript = transcriptWith(resultRow('t1'), queuedRow(WAIT.text), resultRow('t2'), queuedRow(ALSO.text, 'task-notification'))
+  const { out, seen } = await run($, on, { reply: decide({ cuts: [cut(2, 4)] }), messages, transcript })
+
+  expect(out.messages).toEqual([messages[0], noteOf('t1..t2'), WAIT, messages[3], ALSO, STATE, done])
+  const line = compactionLines(seen.files)[0]
+  const added = WAIT.text.length + ALSO.text.length
+  expect(line.savedChars).toBe(countChars(messages as any) + added - countChars(out.messages as any))
+  expect(line.charsBefore.userText).toBe('start'.length + 'mid'.length + added)
+  expect(splitUnits(out.messages as any)[2]).toMatchObject({ kind: 'user', start: 2 })
+})
+
+test('queued: several messages of one anchor and of two anchors in a cut stand before the uncut step after it', async ($, on) => {
+  const messages = [user('start'), ...step('t1'), ...step('t2'), ...step('t3'), done]
+  const transcript = transcriptWith(resultRow('t1'), queuedRow('one'), queuedRow('two'), resultRow('t2'), queuedRow('three'), resultRow('t3'))
+  const { out } = await run($, on, { reply: decide({ cuts: [cut(2, 3)] }), messages, transcript })
+
+  expect(out.messages).toEqual([messages[0], noteOf('t1..t2'), built('one'), built('two'), built('three'), messages[5], messages[6], STATE, done])
+})
+
+test('queued: a kept anchor restores nothing, one stubbed by hide restores after its step', async ($, on) => {
+  const messages = history(BIG, BIG)
+  const transcript = transcriptWith(resultRow('t1'), queuedRow(WAIT.text), resultRow('t2'), queuedRow(ALSO.text))
+  const { out } = await run($, on, { reply: HIDE_1, messages, transcript })
+
+  expect(out.messages.map((message: any) => message.text).filter((text: string) => text !== '')).toEqual(['start', WAIT.text, TEXTS.buildState('s'), 'done'])
+  expect(out.messages[3]).toEqual(WAIT)
+})
+
+test('queued: a row never parts parallel or crossed results', async ($, on) => {
+  const messages = [user('start'), a1, a2, result('t1', BIG), a3, result('t2', BIG), result('t3', 'three'), done]
+  const transcript = transcriptWith(replyRow('m2', 't1'), replyRow('m2', 't2'), resultRow('t1'), queuedRow(WAIT.text), resultRow('t2'), resultRow('t3'))
+  const { out } = await run($, on, { reply: HIDE_1, messages, transcript })
+
+  expect(out.messages.map((message: any) => message.text)).toEqual(['start', '', '', '', '', '', '', WAIT.text, TEXTS.buildState('s'), 'done'])
+  expect(findPartedCall(out.messages)).toBeUndefined()
+})
+
+test('queued: a row stands after a result that came in a row with words', async ($, on) => {
+  const mixed = { ...result('t2', 'two'), text: 'stop' }
+  const messages = [user('start'), a1, a2, result('t1', BIG), mixed, done]
+  const transcript = transcriptWith(resultRow('t1'), queuedRow(WAIT.text), resultRow('t2'))
+  const { out } = await run($, on, { reply: HIDE_1, messages, transcript })
+
+  expect(out.messages.slice(4)).toEqual([mixed, WAIT, STATE, done])
+})
+
+test('queued: a cut leaves a report with an id to recall, one without a tool-use id is restored', async ($, on) => {
+  const nameless = '<task-notification>\n<task-id>a2</task-id>\n<summary>finished</summary>\n</task-notification>'
+  const transcript = transcriptWith(resultRow('t1'), queuedRow(notification('a1', 'toolu_a'), 'task-notification'), queuedRow(nameless, 'task-notification'))
+  const { out } = await run($, on, { reply: decide({ cuts: [cut(2, 2)] }), messages: history(BIG, BIG), transcript })
+
+  expect(out.messages.filter((message: any) => message.text.includes('<task-notification>'))).toEqual([built(nameless)])
+})
+
+test('queued: a report with an id comes back when hide only rebuilds its anchor', async ($, on) => {
+  const transcript = transcriptWith(resultRow('t1'), queuedRow(notification('a1', 'toolu_a'), 'task-notification'))
+  const { out } = await run($, on, { reply: HIDE_1, messages: history(BIG, BIG), transcript })
+
+  expect(out.messages[3]).toEqual(built(notification('a1', 'toolu_a')))
+})
+
+for (const [name, rows] of [
+  ['before a compact boundary', [resultRow('t1'), queuedRow(WAIT.text), boundaryRow]],
+  ['in a sidechain', [resultRow('t1'), queuedRow(WAIT.text, 'prompt', { isSidechain: true })]],
+  ['after a sidechain result only', [resultRow('t1', { isSidechain: true }), queuedRow(WAIT.text)]],
+  ['after an unknown result', [resultRow('t9'), queuedRow(WAIT.text)]],
+  ['behind a row with words of the user', [resultRow('t1'), textRow('stop'), queuedRow(WAIT.text)]],
+  ['behind a compact boundary, before any result', [resultRow('t1'), boundaryRow, queuedRow(WAIT.text)]],
+  ['after a result from the pending start on', [resultRow('t2'), queuedRow(WAIT.text)]],
+  ['that is only text in a tool output', [resultRow('t1', { toolUseResult: queuedRow(WAIT.text) })]],
+  ['that is only a nested row of a tool result', [resultRow('t1', { toolUseResult: JSON.parse(queuedRow(WAIT.text)) })]],
+  ['with no text', [resultRow('t1'), queuedRow([{ type: 'image' }])]],
+] as const) {
+  test(`queued: a message ${name} is not restored`, async ($, on) => {
+    const messages = openHistory(BIG, BIG)
+    const { out } = await run($, on, { reply: decide({ cuts: [cut(2, 2)] }), messages, transcript: rows.join('\n') })
+
+    expect(out.messages).toEqual([messages[0], noteOf('t1..t1'), STATE, ...messages.slice(3)])
+  })
+}
+
+test('queued: a prompt of blocks gives its text, and the history core gets holds it', async ($, on) => {
+  const prompt = [{ type: 'text', text: 'one' }, { type: 'image' }, { type: 'text', text: 'two' }]
+  const transcript = transcriptWith(resultRow('t1'), queuedRow(prompt))
+  const { seen } = await run($, on, { reply: decide({ cuts: [cut(2, 2)] }), messages: history(BIG, BIG), transcript, window: WINDOW, compactionWindow: 100 })
+
+  expect(seen.nexts[0].messages.filter((message: any) => message.text === 'one\ntwo')).toEqual([built('one\ntwo')])
+})
+
+for (const [name, rows] of [
+  ['a meta row', [resultRow('t1'), textRow('the text of a skill', { isMeta: true }), queuedRow(WAIT.text)]],
+  ['a sidechain result', [resultRow('t1'), resultRow('t9', { isSidechain: true }), queuedRow(WAIT.text)]],
+] as const) {
+  test(`queued: a message behind ${name} is restored`, async ($, on) => {
+    const messages = openHistory(BIG, BIG)
+    const { out } = await run($, on, { reply: decide({ cuts: [cut(2, 2)] }), messages, transcript: rows.join('\n') })
+
+    expect(out.messages).toEqual([messages[0], noteOf('t1..t1'), WAIT, STATE, ...messages.slice(3)])
+  })
+}
+
+test('queued: a row does not jump over an open step that holds no result of an earlier call', async ($, on) => {
+  const mixed = { ...result('t2', 'two'), text: 'stop' }
+  const messages = [user('start'), ...step('t1'), a2, mixed, done]
+  const transcript = transcriptWith(resultRow('t1'), queuedRow(WAIT.text), resultRow('t2'))
+  const { out } = await run($, on, { reply: decide({ cuts: [cut(2, 2)] }), messages, transcript })
+
+  expect(out.messages).toEqual([messages[0], noteOf('t1..t1'), WAIT, a2, mixed, STATE, done])
+})
+
+test('queued: a restored row stands before the note of the cut that begins where it is placed', async ($, on) => {
+  const messages = history(BIG, BIG, BIG)
+  const transcript = transcriptWith(resultRow('t1'), queuedRow(WAIT.text))
+  const { out } = await run($, on, { reply: decide({ cuts: [cut(3, 3)], hide: [2] }), messages, transcript })
+
+  expect(out.messages.slice(3, 5)).toEqual([WAIT, noteOf('t2..t2')])
+})
+
+test('queued: the size check counts the restored characters on both sides', async ($, on) => {
+  const long = built('q'.repeat(20_000))
+  const messages = history(BIG, BIG)
+  const before = countChars(messages as any)
+  const after = countChars([messages[0], noteOf('t1..t1'), long, ...messages.slice(3, -1), STATE, done] as any)
+  // Between the estimate that counts the restored text before the edit and the one that does not.
+  const compactionWindow = Math.round((100_000 * (after / (before + long.text.length) + after / before)) / 2 / 0.8)
+  const transcript = transcriptWith(resultRow('t1'), queuedRow(long.text))
+  const { out, seen } = await run($, on, { reply: decide({ cuts: [cut(2, 2)] }), messages, transcript, totalTokens: 100_000, compactionWindow })
+
+  expect(seen.nexts).toHaveLength(0)
+  expect(out.messages[2]).toEqual(long)
+})
+
+test('queued: a cut and recall of its note lose no report, one behind a meta row included', async ($, on) => {
+  const text = notification('a1', 'toolu_a')
+  const transcript = transcriptWith(replyRow('m1', 't1'), resultRow('t1'), textRow('the text of a skill', { isMeta: true }), queuedRow(text, 'task-notification'), replyRow('m2', 't2'), resultRow('t2'))
+  const { out } = await run($, on, { reply: decide({ cuts: [cut(2, 2)] }), messages: history(BIG, BIG), transcript })
+  const recalled = await $.tool.call({ tool: 'mcp__ctx__recall', id: 't1..t1' })
+
+  expect(out.messages[1]).toEqual(noteOf('t1..t1'))
+  expect(recalled.result).toContain('<summary>Agent a1 finished</summary>')
+})
+
+test('queued: the fork prompt says what becomes of messages and reports that came mid-turn', async ($, on) => {
+  const { seen } = await run($, on, { reply: KEEP })
+
+  expect(seen.forks[0]).toContain('user messages that came while you worked stay too, though not listed.')
+  expect(seen.forks[0]).toContain('leaves with the step before it when that is cut, so put its findings in the note.')
 })

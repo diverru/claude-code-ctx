@@ -1,11 +1,13 @@
 import type { SessionMessage } from 'claude-code'
+import type { Queued } from './pending'
 import { countChars, type Output, type Unit } from './steps'
-import { TEXTS } from './texts'
+import { getReportId, TEXTS } from './texts'
 
 type Cut = { from: number; to: number; note: string }
 type Reply = { cuts: Cut[]; hide: number[]; state: string }
-// `ids`: what recall can be asked for, the note ids and the hidden output ids.
-export type Edit = { messages: SessionMessage[]; cutCount: number; cutStepCount: number; cutReportCount: number; noteChars: number; hiddenCount: number; savedChars: number; ids: string[] }
+// `ids`: what recall can be asked for, the note ids and the hidden output ids. `restored`: the queued messages added
+// back as rows; the history held them before the edit too, though the messages given to it did not.
+export type Edit = { messages: SessionMessage[]; restored: SessionMessage[]; cutCount: number; cutStepCount: number; cutReportCount: number; noteChars: number; hiddenCount: number; savedChars: number; ids: string[] }
 type Applied = { droppedCutCount: number; edit?: Edit }
 
 // The code names the fallback in the ledger; the message goes to the log. Neither holds model text.
@@ -107,9 +109,30 @@ function hideInMessage(message: SessionMessage, stubs: Map<string, string>): Ses
   return changed
 }
 
+// The queued messages the edit would drop, as user rows by the index of the message each stands before: the first unit
+// end from the anchor's unit on where no earlier call is answered at or after it.
+function placeQueued(messages: readonly SessionMessage[], units: readonly Unit[], queued: readonly Queued[], removed: ReadonlySet<number>, stubs: Map<string, string>): Map<number, SessionMessage[]> {
+  const read = messages.slice(0, units.at(-1)?.end ?? 0)
+  const answeredAt = new Map(read.flatMap((message, at) => (message.toolResults ?? []).map(result => [result.tool_use_id, at] as const)))
+  const calls = read.flatMap((message, from) => message.toolUses.map(use => ({ from, to: answeredAt.get(use.tool_use_id) ?? -1 })))
+  const isParting = (end: number) => calls.some(({ from, to }) => from < end && to >= end)
+  const placed = new Map<number, SessionMessage[]>()
+  for (const { anchor, text } of queued) {
+    const at = answeredAt.get(anchor)
+    // A removed row and a rebuilt one take along what the engine kept beside them.
+    if (at === undefined || (!removed.has(at) && hideInMessage(messages[at]!, stubs) === messages[at])) continue
+    // A cut's note leads recall to a task report; nothing leads there from a stub.
+    if (removed.has(at) && getReportId(text) !== undefined) continue
+    const { end } = units.find(unit => at < unit.end && !isParting(unit.end))!
+    placed.set(end, [...(placed.get(end) ?? []), { role: 'user', text, toolUses: [] }])
+  }
+
+  return placed
+}
+
 // `units` cover the messages before the pending response; `outputs` are the large ones among them.
 // There is no edit when nothing of the reply changes the history.
-export function applyReply(messages: readonly SessionMessage[], units: readonly Unit[], outputs: readonly Output[], reply: Reply): Applied {
+export function applyReply(messages: readonly SessionMessage[], units: readonly Unit[], outputs: readonly Output[], reply: Reply, queued: readonly Queued[]): Applied {
   validateNumbers(units, reply)
   const replacements = reply.cuts.map(cut => planCut(units, cut)).filter(replacement => replacement !== undefined)
   const droppedCutCount = reply.cuts.length - replacements.length
@@ -138,8 +161,11 @@ export function applyReply(messages: readonly SessionMessage[], units: readonly 
     for (const unit of units) if (unit.kind === 'state') removed.add(unit.start)
   }
   const pendingStart = units.at(-1)?.end ?? 0
+  const placed = placeQueued(messages, units, queued, removed, stubs)
+  const restored = [...placed.values()].flat()
   const edited: SessionMessage[] = []
   messages.forEach((message, index) => {
+    edited.push(...(placed.get(index) ?? []))
     const note = notes.get(index)
     if (note !== undefined) edited.push(note)
     if (index === pendingStart && state !== '') edited.push({ role: 'user', text: TEXTS.buildState(state), toolUses: [] })
@@ -152,12 +178,13 @@ export function applyReply(messages: readonly SessionMessage[], units: readonly 
     droppedCutCount,
     edit: {
       messages: edited,
+      restored,
       cutCount: replacements.length,
       cutStepCount: removedUnits.filter(unit => unit.kind === 'step').length,
       cutReportCount: removedUnits.filter(unit => unit.kind === 'report').length,
       noteChars: replacements.reduce((sum, replacement) => sum + replacement.note.text.length, 0),
       hiddenCount: hidden.length,
-      savedChars: countChars(messages) - countChars(edited),
+      savedChars: countChars(messages) + countChars(restored) - countChars(edited),
       ids: [...replacements.map(replacement => replacement.id), ...hidden.map(output => output.id)],
     },
   }

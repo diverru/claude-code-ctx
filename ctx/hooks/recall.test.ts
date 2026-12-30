@@ -737,6 +737,21 @@ test('recall: a report attached behind the last result belongs to the stretch, w
   expect(out.result).toBe(wholeReply([...ranLines('one'), ...gaveLines('first'), ...reportLines('a1', 'toolu_a')]))
 })
 
+test('recall: a report behind a meta row after the last result belongs to the stretch', async ($, on) => {
+  const transcript = [
+    replied('a1', 'm1', callBlock('toolu_1', 'one')),
+    answered('r1', 'toolu_1', 'first'),
+    entry('user', 'u1', 'the text of a skill', { isMeta: true }),
+    queued('q1', 'a1', 'toolu_a'),
+    entry('user', 'u2', 'stop'),
+    queued('q2', 'a2', 'toolu_b'),
+  ].join('\n')
+  serve(on, transcript)
+  const out = await recall($, { id: 'toolu_1..toolu_1' })
+
+  expect(out.result).toBe(wholeReply([...ranLines('one'), ...gaveLines('first'), ...reportLines('a1', 'toolu_a')]))
+})
+
 test('recall: a queued message of the user is no task report', async ($, on) => {
   serve(on, [replied('a1', 'm1', callBlock('toolu_1', 'one')), answered('r1', 'toolu_1', 'first'), queued('q1', 'a1', 'toolu_a', 'prompt')].join('\n'))
   const out = await recall($, { id: 'toolu_1..toolu_1' })

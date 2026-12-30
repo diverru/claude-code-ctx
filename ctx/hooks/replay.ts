@@ -11,12 +11,14 @@ const ROW_TYPES = ['assistant', 'user', 'progress']
 const ROW_ID_PATTERN = /"id":"([^"]+)"/g
 
 export type Block = { type?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; content?: unknown; text?: unknown; is_error?: boolean }
-type Row = {
+export type Row = {
   type?: string
+  subtype?: string
   uuid?: string
   isSidechain?: boolean
+  isMeta?: boolean
   message?: { id?: string; content?: unknown }
-  attachment?: { commandMode?: string; prompt?: unknown }
+  attachment?: { type?: string; commandMode?: string; prompt?: unknown }
 }
 
 export function getBlockText(block: Block): string {
@@ -187,8 +189,9 @@ class Replay {
       return
     }
     if (row.type !== 'assistant' && row.type !== 'user') return
-    // Past the end an assistant row opens the next step, and with no call open so does any conversation row.
-    if (this.isLastReached && (row.type === 'assistant' || this.answered.size === this.tools.size)) {
+    // Past the end an assistant row opens the next step, and with no call open so does a conversation row that is no
+    // meta row: what was queued may stand behind one, such as a skill's text after its result.
+    if (this.isLastReached && (row.type === 'assistant' || (row.isMeta !== true && this.answered.size === this.tools.size))) {
       this.isDone = true
       return
     }

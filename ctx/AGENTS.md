@@ -9,24 +9,24 @@ notes of its own and hides old large tool outputs.
 
 - It hooks `session.compact` for every trigger (manual, auto, plugin, precompute).
 - It does nothing for a subagent or a fork (`agentId` is set).
-- The **pending start** is the first row of the last response: the fork has not seen it or anything after it, so nothing from it
-  on is offered or changed, the state note stands right before it and the size estimate counts from it. Claude Code writes
-  results between the assistant rows of one streamed response, so `hooks/pending.ts` reads the last main-thread reply
-  (`message.id`) from the last 16 MiB of the transcript (a hook's CPU budget), takes the first message that holds one of its calls (a reply without calls: the last
-  assistant row) and goes back over the assistant rows beside it. The transcript may lag, so the start then moves back while a
-  call before it has its result at or after it.
-- `hooks/steps.ts` splits the messages before the pending start into units: a **step** is a run of consecutive assistant rows plus the
-  result-only user rows after it; a **user** unit is a user row with text of its own; a **note** and a **state** are user rows
-  without tool results that open with the complete header line this mod writes (a note's carries its two ids). A row that only
-  begins like a header is the user's. A **report** is a user row without tool results whose whole text, trailing whitespace
-  aside, is one `<task-notification>` with a task id and a tool-use id: the result of a background task, delivered between
-  turns. Its id is `<task-id>@<tool-use-id>`; neither part is unique alone, and only the tool-use id holds no `@`. A
-  notification without a tool-use id, or with text around it, is a user unit. One that arrives while the model works is an
-  attachment row (`queued_command`) instead: the compaction hook is not shown it, so it is no unit, goes with the row before
-  it and disappears when a cut takes that row; recall prints it if it has both ids. A step can be cut only
-  when every call in it has its result in it, every result its call, and no earlier call is answered from it or after it (the
-  late result of a streamed response: a note there would part the two); a row that mixes words and results therefore fixes the
-  step it answers.
+- The **pending start** is the first row of the last response: the fork has not seen it or anything after it, so nothing
+  from it on is offered or changed, the state note stands right before it and the size estimate counts from it. Claude
+  Code writes results between the assistant rows of one streamed response, so `hooks/pending.ts` reads the last
+  main-thread reply (`message.id`) from the last 32 MiB of the transcript (a hook's CPU budget; the same scan collects
+  the queued messages), takes the first message that holds one of its calls (a reply without calls: the last assistant
+  row) and goes back over the assistant rows beside it. The transcript may lag, so the start then moves back while a call
+  before it has its result at or after it.
+- `hooks/steps.ts` splits the messages before the pending start into units: a **step** is a run of consecutive assistant
+  rows plus the result-only user rows after it; a **user** unit is a user row with text of its own; a **note** and a
+  **state** are user rows without tool results that open with the complete header line this mod writes (a note's carries
+  its two ids). A row that only begins like a header is the user's. A **report** is a user row without tool results whose
+  whole text, trailing whitespace aside, is one `<task-notification>` with a task id and a tool-use id: the result of a
+  background task, delivered between turns. Its id is `<task-id>@<tool-use-id>`; neither part is unique alone, and only
+  the tool-use id holds no `@`. A notification without a tool-use id, or with text around it, is a user unit. A message
+  that arrives while the model works is an attachment row (`queued_command`) instead: the compaction hook is not shown
+  it, so it is no unit. A step can be cut only when every call in it has its result in it, every result its call, and no
+  earlier call is answered from it or after it (the late result of a streamed response: a note there would part the two);
+  a row that mixes words and results therefore fixes the step it answers.
 - It asks the session's own model (`$.model.fork`, no `effort`, so the prompt cache is shared) with one prompt that lists every
   unit (number, kind, size in characters, tools with input heads, a report's summary or a text head, each line bounded) and the
   compaction's `instructions` as guidance. The prompt says that a report is not the user's words and that a
@@ -39,13 +39,28 @@ notes of its own and hides old large tool outputs.
   is empty, it holds a step that cannot be cut, it holds no step with a tool call, note or report, or its note row is not shorter
   than what it replaces. A number under `hide` is ignored when it is not a step or lies inside an applied cut (inside a dropped one
   it still counts). Cuts proposed, none applied and nothing hidden is `no-valid-cut`.
-- A cut removes its steps, notes and reports and puts one user row at the first of them: the header says it is the assistant's own
-  note, not the user's words, and gives the recall id `<first>..<last>`, each end a tool_use_id or a report id. User units
-  inside the range stay, word for word. Edge steps without a tool call are trimmed off the range and stay. Cutting an earlier
-  note folds it into the new one, whose ids span both. A report outside every cut stays word for word.
+- A cut removes its steps, notes and reports and puts one user row at the first of them: the header says it is the
+  assistant's own note, not the user's words, and gives the recall id `<first>..<last>`, each end a tool_use_id or a
+  report id. User units inside the range stay, word for word, and the queued messages of the removed rows come back
+  (below). Edge steps without a tool call are trimmed off the range and stay. Cutting an earlier note folds it into the
+  new one, whose ids span both. A report outside every cut stays word for word.
 - A step under `hide` stays, and its outputs over 4000 characters become one-line stubs with size, tool, input head, id and how to
   get them back. Only the user's tool_result rows are rewritten, never an assistant row (a rebuilt assistant row breaks the
   engine's grouping of parallel tool_use rows). A changed message loses its engine `handle`; every other one keeps it.
+- The engine keeps a queued message only with the row before it, so the edit gives back those it would drop. The tail
+  scan collects the `queued_command` attachment rows of the current history (a `compact_boundary` row drops the earlier
+  ones: what the mod's compaction keeps is written again after it; Claude's own may keep a segment before it, which then
+  counts as gone), sidechain rows aside. Each is anchored to the last main-thread tool result before it, unless a
+  main-thread user row that is neither a result nor meta stands between (the message travels with that row, which stays);
+  meta rows and assistant rows do not count. When a cut removes the message holding that result or `hide` rebuilds it,
+  the queued text becomes a user row, word for word and without a header, at the first unit end, from the unit that holds
+  the result on, where no earlier call is answered at or after it, so that it never parts a call from its result. At one
+  place the restored rows stand before a note, then the state note. A message whose result stays untouched, is unknown or
+  is pending gets no row, and neither does a prompt without text (of a prompt of blocks the text blocks count) or a task
+  report with both ids whose result a cut removes: recall prints it under the note. A rebuilt result has no note, so
+  there the report comes back too. In the next compaction a restored row is classified by its text: a user unit, and a
+  report restored beside a stub a report unit. The history held these characters before the edit, so `savedChars`, the
+  size check and `charsBefore` (`userText` or what the text is) count them there too.
 - With any change, one state note (current goal, open hypothesis, next step) stands right before the pending response (the fork
   has not seen that response, so the note must not read as newer than it), and the earlier state notes the fork saw are dropped.
   A reply with an empty state adds none and keeps the earlier one.
@@ -121,18 +136,18 @@ notes of its own and hides old large tool outputs.
 - The source is the session transcript file (`$.session.info().transcriptPath`), read through
   `$.fs` in 4 MiB byte ranges by `hooks/transcript.ts`. `$.session.messages` is not used: it holds only the rows since the
   last compaction. For an output id the tool takes the first `tool_result` row with the id that is not a stub.
-- For a note's id `hooks/replay.ts` renders the transcript from the step of the first call to the result of the last one: assistant
-  text, each call with its full input (a string input as it is, so it reads by lines), each result and each task report, each
-  under a label. Either end may be a report instead of a call: a stretch that starts on one takes no rows before it, and one
-  that ends on one waits for open results as after a last result. A report that came mid-turn is read from its attachment row,
-  also right behind the last row of the stretch; a queued message that is no task notification is not one.
-  Thinking, user words, sidechain rows, repeated uuids and repeated calls, results or reports are skipped, and so is a text the
-  same reply (`message.id`) already gave: a compaction writes the kept rows again under fresh uuids. So are the calls, replies
-  and reports of rows before the stretch, which such a copy can put inside it; call and reply ids are matched in the row text,
-  unparsed, and only a row that may be a report is parsed. The reply of the first call keeps the text rows right before that
-  call, and the texts it wrote earlier are left out too. The same paging applies.
-  Recall scans the first 512 MiB of the transcript (an original row is older than its stub), reads
-  through `getSessionTranscript`, and says so when it finds nothing in a larger file.
+- For a note's id `hooks/replay.ts` renders the transcript from the step of the first call to the result of the last one:
+  assistant text, each call with its full input (a string input as it is, so it reads by lines), each result and each
+  task report, each under a label. Either end may be a report instead of a call: a stretch that starts on one takes no
+  rows before it, and one that ends on one waits for open results as after a last result. A report that came mid-turn is
+  read from its attachment row, also right behind the last row of the stretch, meta rows between included; a queued
+  message that is no task notification is not one. Thinking, user words, sidechain rows, repeated uuids and repeated
+  calls, results or reports are skipped, and so is a text the same reply (`message.id`) already gave: a compaction writes
+  the kept rows again under fresh uuids. So are the calls, replies and reports of rows before the stretch, which such a
+  copy can put inside it; call and reply ids are matched in the row text, unparsed, and only a row that may be a report
+  is parsed. The reply of the first call keeps the text rows right before that call, and the texts it wrote earlier are
+  left out too. The same paging applies. Recall scans the first 512 MiB of the transcript (an original row is older than
+  its stub), reads through `getSessionTranscript`, and says so when it finds nothing in a larger file.
 - A stub and a note promise the tool, so before the units are built the compaction calls `validateTranscriptForRecall`:
   the transcript path must be set and the file not over 512 MiB, otherwise nothing is changed.
 - An unknown id, bad input or a missing transcript gives an error result, never a throw.
