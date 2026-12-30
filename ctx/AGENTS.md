@@ -23,7 +23,7 @@ notes of its own and hides old large tool outputs.
   turns. Its id is `<task-id>@<tool-use-id>`; neither part is unique alone, and only the tool-use id holds no `@`. A
   notification without a tool-use id, or with text around it, is a user unit. One that arrives while the model works is an
   attachment row (`queued_command`) instead: the compaction hook is not shown it, so it is no unit, goes with the row before
-  it and disappears when a cut takes that row; recall prints it. A step can be cut only
+  it and disappears when a cut takes that row; recall prints it if it has both ids. A step can be cut only
   when every call in it has its result in it, every result its call, and no earlier call is answered from it or after it (the
   late result of a streamed response: a note there would part the two); a row that mixes words and results therefore fixes the
   step it answers.

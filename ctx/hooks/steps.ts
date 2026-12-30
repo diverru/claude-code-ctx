@@ -63,7 +63,7 @@ export function countKindChars(messages: readonly SessionMessage[]): KindChars {
   for (const message of messages) {
     chars.toolInputs += message.toolUses.reduce((sum, use) => sum + JSON.stringify(use.input).length, 0)
     chars.toolOutputs += (message.toolResults ?? []).reduce((sum, result) => sum + result.text.length, 0)
-    chars[getTextKind(message)] += message.text.length
+    chars[classifyText(message).kind] += message.text.length
   }
 
   return chars
@@ -114,28 +114,19 @@ function buildStep(messages: readonly SessionMessage[], start: number, end: numb
 // Only such a row can be a note, a state note or a task report: beside tool results the same text is the user's.
 const isUserRowWithoutResults = (message: SessionMessage): boolean => message.role === 'user' && (message.toolResults?.length ?? 0) === 0
 
-// What a row's own text is, and the unit a user row of it makes.
+// What a row's own text is counted as, and the unit a user row of it makes.
 const UNIT_KINDS = { steps: 'step', userText: 'user', reports: 'report', notes: 'note', state: 'state' } as const
 
-function getTextKind(message: SessionMessage): keyof typeof UNIT_KINDS {
-  if (message.role === 'assistant') return 'steps'
-  if (!isUserRowWithoutResults(message)) return 'userText'
-  if (matchNote(message.text) !== undefined) return 'notes'
-  if (isStateText(message.text)) return 'state'
+// `ids`: a report is recalled by its own id, a note by the ids of what it replaced.
+function classifyText(message: SessionMessage): { kind: keyof typeof UNIT_KINDS; ids?: RecallIds } {
+  if (message.role === 'assistant') return { kind: 'steps' }
+  if (!isUserRowWithoutResults(message)) return { kind: 'userText' }
+  const note = matchNote(message.text)
+  if (note !== undefined) return { kind: 'notes', ids: { first: note[1]!, last: note[2]! } }
+  if (isStateText(message.text)) return { kind: 'state' }
+  const id = getReportId(message.text)
 
-  return getReportId(message.text) === undefined ? 'userText' : 'reports'
-}
-
-// A report is recalled by its own id, a note by the ids of what it replaced.
-function getRowIds(text: string, kind: Unit['kind']): RecallIds | undefined {
-  if (kind === 'report') {
-    const id = getReportId(text)!
-    return { first: id, last: id }
-  }
-  if (kind !== 'note') return undefined
-  const note = matchNote(text)!
-
-  return { first: note[1]!, last: note[2]! }
+  return id === undefined ? { kind: 'userText' } : { kind: 'reports', ids: { first: id, last: id } }
 }
 
 // What the list shows of a row: a note or a state opens with a fixed header line, a report names itself in its summary.
@@ -148,7 +139,8 @@ function getRowContent(text: string, kind: Unit['kind']): string {
 
 // A row with text of its own: the user's words, a task report, an earlier note of this mod or its state note.
 function buildTextUnit(message: SessionMessage, index: number): Unit {
-  const kind = UNIT_KINDS[getTextKind(message)]
+  const { kind: textKind, ids } = classifyText(message)
+  const kind = UNIT_KINDS[textKind]
 
   return {
     kind,
@@ -156,7 +148,7 @@ function buildTextUnit(message: SessionMessage, index: number): Unit {
     end: index + 1,
     isClosed: true,
     callIds: [],
-    ids: getRowIds(message.text, kind),
+    ids,
     chars: countChars([message]),
     label: getListHead(getRowContent(message.text, kind)),
   }

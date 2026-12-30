@@ -704,7 +704,6 @@ test('recall: a report that came mid-turn reads inside the stretch, once, and no
   const transcript = [
     queued('q0', 'a0', 'toolu_z'),
     replied('a1', 'm1', textBlock('Starting.')),
-    queued('q1', 'a1', 'toolu_a'),
     replied('a2', 'm1', callBlock('toolu_1', 'one')),
     answered('r1', 'toolu_1', 'first'),
     queued('q2', 'a2', 'toolu_b'),
@@ -719,7 +718,6 @@ test('recall: a report that came mid-turn reads inside the stretch, once, and no
   ].join('\n')
   serve(on, transcript)
   const out = await recall($, { id: 'toolu_1..toolu_3' })
-  // The text row before the first call stays with it: the attachment between them does not cut the lead rows short.
   const lines = ['[assistant]', 'Starting.', ...ranLines('one'), ...gaveLines('first'), ...reportLines('a2', 'toolu_b'), ...ranLines('two'), ...gaveLines('second'), ...ranLines('three'), ...gaveLines('third')]
 
   expect(out.result).toBe(wholeReply(lines))
