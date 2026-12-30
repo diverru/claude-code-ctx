@@ -11,12 +11,13 @@ const ROW_TYPES = ['assistant', 'user', 'progress']
 const ROW_ID_PATTERN = /"id":"([^"]+)"/g
 
 export type Block = { type?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; content?: unknown; text?: unknown; is_error?: boolean }
-type Row = {
+export type Row = {
   type?: string
+  subtype?: string
   uuid?: string
   isSidechain?: boolean
   message?: { id?: string; content?: unknown }
-  attachment?: { commandMode?: string; prompt?: unknown }
+  attachment?: { type?: string; commandMode?: string; prompt?: unknown }
 }
 
 export function getBlockText(block: Block): string {

@@ -123,10 +123,25 @@ Over 133 compactions of one user's week:
   compaction hook is not shown. It goes with the history around it: of 243 such notifications before a compaction, 3 stayed.
   In one user's transcripts of a week (2026-12-30), 445 of 449 stood right after a tool result and 448 right before an
   assistant row. In the three cases over two weeks where a compaction of the mod cut only one of those two sides, the
-  notification stayed exactly when the row before it did.
+  notification stayed exactly when the row before it did. A message a person sends while the model works is such a row too
+  (below).
 - All 3759 kept copies of notifications had an original row with the same text in the transcript, so recall can give them back.
 - A task id repeats (a resumed subagent reports several times). The pair of task id and tool-use id was unique in 1379 of
   1379 notifications that had both; a few have no tool-use id.
+
+## What happens to messages sent while the model works (2026-12-30)
+
+A message sent during a turn is an attachment row (`queued_command`, mode `prompt` or `task-notification`), not a user row,
+and `session.compact` is not shown it. In one week 192 messages of people and 98 of other agents left the context at a
+compaction without the model being told. Over 140 compactions of the mod:
+
+- 560 queued rows; every one had a tool result row before it in its segment (534 directly, the rest with a meta user row or
+  a reply text between), and every prompt was a string.
+- Judged by the nearest tool result before it: cut, the message was gone (all but 13 whose text also stood elsewhere); kept
+  unchanged, the message stayed; stubbed (1 case), it was gone.
+- Every prompt not written by a person carries its own envelope (`<agent-message>`, `<task-notification>`), so its text is
+  safe as a user row.
+- In 6 of 108 compactions with such messages one lay more than 16 MiB from the end of the transcript, the farthest 29.5 MiB.
 
 ## Open questions
 

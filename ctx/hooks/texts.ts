@@ -58,7 +58,7 @@ export const TEXTS = {
       'Units, oldest first (number | kind | size | content):',
       ...rows.map(row => `${row.number} | ${row.kind} | ${row.size} chars | ${row.label}`),
       '',
-      'Cut finished subtasks, dead ends and superseded attempts. A note says what was tried, what came out and why, with the exact names, numbers, paths and decisions that later work needs. Leave the work in progress uncut. User units stay where they are, so do not repeat their words.',
+      'Cut finished subtasks, dead ends and superseded attempts. A note says what was tried, what came out and why, with the exact names, numbers, paths and decisions that later work needs. Leave the work in progress uncut. User units stay where they are, so do not repeat their words. Messages that reached you while you worked stay too, though they are not listed.',
       'A report is the result of a background task you started, not the user\'s words. Cut the finished ones you have already used, and keep in the note the findings and decisions that later work needs.',
       '"cuts": ranges of units, both ends included, each replaced by its note, shorter than what it replaces. A range holds a step, a note or a report, never a fixed step; ranges do not overlap. Cutting an earlier note folds it into the new one.',
       `"hide": steps outside the cuts whose outputs over ${MIN_OUTPUT_CHARS} chars can become stubs.`,

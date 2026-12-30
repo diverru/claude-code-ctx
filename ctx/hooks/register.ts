@@ -4,7 +4,7 @@ import { applyReply, type Edit, parseReply, PlanFailure } from './edit'
 import { clearHideRequest, markCompactionHook, registerHide, resetHideTool } from './hide'
 import { type CompactionOutcome, type CompactionTrigger, type ForkUsage, pruneLedger, recordEvent } from './ledger'
 import { CHARS_PER_TOKEN } from './limits'
-import { getPendingStart, readLastReplyCalls } from './pending'
+import { getPendingStart, readTail, type Tail } from './pending'
 import { registerRecall } from './recall'
 import { registerStats, STATS_ARGUMENTS, STATS_DESCRIPTION } from './stats'
 import { countChars, countKindChars, findLargeOutputs, type Output, splitUnits, type Unit } from './steps'
@@ -54,7 +54,8 @@ async function isAboveWindowShare($: EngineInterface, messages: readonly Session
   const pendingTokens = tokens === undefined ? 0 : estimateTokens(pending)
   const currentTokens = tokens === undefined ? breakdown?.totalTokens : tokens + pendingTokens
   // By the share of characters kept: thinking takes tokens and has no characters, so characters / 4 understate the saving.
-  const remainingTokens = currentTokens === undefined ? estimateTokens(edit.messages) : (currentTokens * countChars(edit.messages)) / countChars(messages)
+  const charsBefore = countChars(messages) + countChars(edit.restored)
+  const remainingTokens = currentTokens === undefined ? estimateTokens(edit.messages) : (currentTokens * countChars(edit.messages)) / charsBefore
 
   return remainingTokens > compactionWindow * MAX_WINDOW_SHARE
 }
@@ -62,15 +63,15 @@ async function isAboveWindowShare($: EngineInterface, messages: readonly Session
 // The mod's own request only edits, so it needs no size check: core never summarizes it.
 async function planEditing($: EngineInterface, e: SessionCompactInput, isOwnRequest: boolean, trace: Trace, logOptions?: UiLogOptions): Promise<Plan | undefined> {
   // A stub and a note promise the recall tool, and only the transcript says where the last response began.
-  let lastCalls: Set<string>
+  let tail: Tail
   try {
-    lastCalls = await readLastReplyCalls($, await validateTranscriptForRecall($))
+    tail = await readTail($, await validateTranscriptForRecall($))
   } catch (error) {
     throw new PlanFailure('transcript', `condensed or hidden text could not be recalled: ${error instanceof Error ? error.message : String(error)}`)
   }
   // The fork replays the last API request, which holds no row from the pending start on,
   // so only what the model has already read is offered.
-  const read = e.messages.slice(0, Math.max(getPendingStart(e.messages, lastCalls), 0))
+  const read = e.messages.slice(0, Math.max(getPendingStart(e.messages, tail.lastCalls), 0))
   const units = splitUnits(read)
   const outputs = findLargeOutputs(read)
   trace.offered = units.filter(unit => isActionable(unit, outputs)).length
@@ -96,7 +97,7 @@ async function planEditing($: EngineInterface, e: SessionCompactInput, isOwnRequ
 
   const parsed = parseReply(reply.text)
   trace.proposedCuts = parsed.cuts.length
-  const { edit, droppedCutCount } = applyReply(e.messages, units, outputs, parsed)
+  const { edit, droppedCutCount } = applyReply(e.messages, units, outputs, parsed, tail.queued)
   trace.droppedCuts = droppedCutCount
   if (edit === undefined) {
     if (droppedCutCount > 0) throw new PlanFailure('no-valid-cut', `none of the ${droppedCutCount} proposed cuts could be applied`)
@@ -244,7 +245,7 @@ export const register: Register = on => {
           proposedCuts: trace.proposedCuts,
           sizeBefore,
           idleSeconds,
-          charsBefore: countKindChars(messages),
+          charsBefore: countKindChars([...messages, ...(applied?.restored ?? [])]),
           charsAfter: applied === undefined ? undefined : countKindChars(applied.messages),
         },
         at,
