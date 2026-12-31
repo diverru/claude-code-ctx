@@ -134,12 +134,10 @@ const HIDE_1 = decide({ hide: [2] })
 const KEEP = decide({})
 // Hiding one of the 5000 character outputs saves this much, less the state note.
 const SAVED = 4907 - TEXTS.buildState('s').length
-const describeSizes = (before: readonly unknown[], charsAfter: number) => {
-  const charsBefore = countChars(before as any)
-
-  return `${charsAfter} chars of history text left, reduced by ${((100 * (charsBefore - charsAfter)) / charsBefore).toFixed(1)}%`
-}
-const SAVED_LINE = `condensed the history, Claude's own summary was not used: cut 0 steps and 0 reports into 0 notes and hid 1 tool outputs, saved ${SAVED} chars, ${describeSizes(history(BIG, BIG), countChars(history(BIG, BIG) as any) - SAVED)}`
+const describeSizes = (charsBefore: number, charsAfter: number) =>
+  `${charsAfter} chars of history text left, reduced by ${((100 * (charsBefore - charsAfter)) / charsBefore).toFixed(1)}%`
+const CHARS_BEFORE = countChars(history(BIG, BIG))
+const SAVED_LINE = `condensed the history, Claude's own summary was not used: cut 0 steps and 0 reports into 0 notes and hid 1 tool outputs, saved ${SAVED} chars, ${describeSizes(CHARS_BEFORE, CHARS_BEFORE - SAVED)}`
 const NOTHING_LINE = 'nothing to condense, the ordinary compaction runs'
 // HIDE_1 frees only a twentieth of it.
 const MOSTLY_KEPT = history(BIG, 'y'.repeat(95_000))
@@ -435,7 +433,7 @@ test('the log measures the whole history left: kept rows, stubs, notes and the s
   const after = 1000 + TEXTS.buildNote({ id: 't1..t1', note: 'n' }).length + 2 + stubOf(out.messages, 't2').length + TEXTS.buildState('s').length + 4
 
   expect(countChars(out.messages)).toBe(after)
-  expect(seen.logs[0]).toContain(`saved ${before - after} chars, ${after} chars of history text left, reduced by ${((100 * (before - after)) / before).toFixed(1)}%`)
+  expect(seen.logs[0]).toContain(`saved ${before - after} chars, ${describeSizes(before, after)}`)
 })
 
 test('the log gives no size when nothing was compacted or the history went to core unchanged', async ($, on) => {
@@ -866,7 +864,7 @@ test('cuts: a dead end is replaced by a note, the user words inside the range st
 
   expect(seen.forks[0]).toContain('3 | user | 21 chars | "no, try the other way"')
   expect(out.messages).toEqual(expected)
-  expect(seen.logs).toEqual([`condensed the history, Claude's own summary was not used: cut 2 steps and 0 reports into 1 notes and hid 0 tool outputs, saved ${saved} chars, ${describeSizes(messages, countChars(expected as any))}`])
+  expect(seen.logs).toEqual([`condensed the history, Claude's own summary was not used: cut 2 steps and 0 reports into 1 notes and hid 0 tool outputs, saved ${saved} chars, ${describeSizes(countChars(messages as any), countChars(expected as any))}`])
   expect(compactionLines(seen.files)[0]).toMatchObject({ outcome: 'stands', cuts: 1, cutSteps: 2, noteChars: noteOf('t1..t2').text.length, hidden: 0, savedChars: saved })
   expect(JSON.stringify(seen.files.ledger())).not.toContain('tried it')
 })
@@ -1674,7 +1672,7 @@ test('queued: a cut step gives its message back word for word, after the note, i
   const added = WAIT.text.length + ALSO.text.length
   expect(line.savedChars).toBe(countChars(messages as any) + added - countChars(out.messages as any))
   expect(line.charsBefore.userText).toBe('start'.length + 'mid'.length + added)
-  expect(seen.logs[0]).toContain(describeSizes([...messages, WAIT, ALSO], countChars(out.messages as any)))
+  expect(seen.logs[0]).toContain(describeSizes(countChars([...messages, WAIT, ALSO] as any), countChars(out.messages as any)))
   expect(splitUnits(out.messages as any)[2]).toMatchObject({ kind: 'user', start: 2 })
 })
 
