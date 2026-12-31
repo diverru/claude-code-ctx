@@ -136,7 +136,7 @@ const KEEP = decide({})
 const SAVED = 4907 - TEXTS.buildState('s').length
 const describeSizes = (charsBefore: number, charsAfter: number) =>
   `${charsAfter} chars of history text left, reduced by ${((100 * (charsBefore - charsAfter)) / charsBefore).toFixed(1)}%`
-const CHARS_BEFORE = countChars(history(BIG, BIG))
+const CHARS_BEFORE = countChars(history(BIG, BIG) as any)
 const SAVED_LINE = `condensed the history, Claude's own summary was not used: cut 0 steps and 0 reports into 0 notes and hid 1 tool outputs, saved ${SAVED} chars, ${describeSizes(CHARS_BEFORE, CHARS_BEFORE - SAVED)}`
 const NOTHING_LINE = 'nothing to condense, the ordinary compaction runs'
 // HIDE_1 frees only a twentieth of it.
