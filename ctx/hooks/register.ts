@@ -122,12 +122,16 @@ function describeEdit(plan: Plan): string {
   return plan.droppedCutCount === 0 ? applied : `${applied}, dropped ${plan.droppedCutCount} cuts`
 }
 
-// The size of the whole history `messages` are, next to what it was before the edit.
-function describeRemaining(plan: Plan, messages: readonly SessionMessage[]): string {
-  const charsBefore = countChars(plan.messages) + plan.savedChars
-  const charsAfter = countChars(messages)
+// The size before the edit comes from `savedChars`, which also counts the queued messages the edit restored. Core's
+// summary can be longer than a short history.
+function describeRemaining(plan: Plan, summarized?: readonly SessionMessage[]): string {
+  const editedChars = countChars(plan.messages)
+  const charsBefore = editedChars + plan.savedChars
+  const charsAfter = summarized === undefined ? editedChars : countChars(summarized)
 
-  return `${charsAfter} chars of history text left, reduced by ${((100 * (charsBefore - charsAfter)) / charsBefore).toFixed(1)}%`
+  const share = ((100 * Math.abs(charsBefore - charsAfter)) / charsBefore).toFixed(1)
+
+  return `${charsAfter} chars of history text left, ${charsAfter > charsBefore ? 'increased' : 'reduced'} by ${share}%`
 }
 
 function toFailure(error: unknown): PlanFailure {
@@ -303,7 +307,7 @@ export const register: Register = on => {
 
       return result
     }
-    $.ui.log(`condensed the history, Claude's own summary was not used: ${describeEdit(plan)}, saved ${plan.savedChars} chars, ${describeRemaining(plan, plan.messages)}`, logOptions)
+    $.ui.log(`condensed the history, Claude's own summary was not used: ${describeEdit(plan)}, saved ${plan.savedChars} chars, ${describeRemaining(plan)}`, logOptions)
     await record('stands')
 
     return { messages: plan.messages }

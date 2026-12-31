@@ -139,7 +139,7 @@ const describeSizes = (before: readonly unknown[], charsAfter: number) => {
 
   return `${charsAfter} chars of history text left, reduced by ${((100 * (charsBefore - charsAfter)) / charsBefore).toFixed(1)}%`
 }
-const SAVED_LINE = `condensed the history, Claude's own summary was not used: cut 0 steps and 0 reports into 0 notes and hid 1 tool outputs, saved ${SAVED} chars, ${describeSizes(history(BIG, BIG), 10_047 - SAVED)}`
+const SAVED_LINE = `condensed the history, Claude's own summary was not used: cut 0 steps and 0 reports into 0 notes and hid 1 tool outputs, saved ${SAVED} chars, ${describeSizes(history(BIG, BIG), countChars(history(BIG, BIG) as any) - SAVED)}`
 const NOTHING_LINE = 'nothing to condense, the ordinary compaction runs'
 // HIDE_1 frees only a twentieth of it.
 const MOSTLY_KEPT = history(BIG, 'y'.repeat(95_000))
@@ -410,17 +410,29 @@ test('the log says what happened: the cleaned history stands, or core gets it', 
 })
 
 test('when the history goes to core, the log notes the handover', async ($, on) => {
-  const { seen } = await run($, on, { reply: HIDE_1, tokens: 180_000, messages: MOSTLY_KEPT })
+  const summary = { ...SUMMARY, text: 's'.repeat(40_000) }
+  const { seen } = await run($, on, { reply: HIDE_1, tokens: 180_000, messages: MOSTLY_KEPT, nextResult: { messages: [summary] } })
 
-  expect(seen.logs).toEqual([`cut 0 steps and 0 reports into 0 notes and hid 1 tool outputs (${SAVED} chars shorter), then core summarized the history: ${describeSizes(MOSTLY_KEPT, SUMMARY.text.length)}`])
+  // The history held 100047 characters before the edit.
+  expect(seen.logs).toEqual([
+    `cut 0 steps and 0 reports into 0 notes and hid 1 tool outputs (${SAVED} chars shorter), then core summarized the history: 40000 chars of history text left, reduced by 60.0%`,
+  ])
+})
+
+test('when the summary of core is longer than the history was, the log says it grew', async ($, on) => {
+  const summary = { ...SUMMARY, text: 's'.repeat(20_094) }
+  const { seen } = await run($, on, { reply: HIDE_1, tokens: 400_000, nextResult: { messages: [summary] } })
+
+  // The history held 10047 characters before the edit.
+  expect(seen.logs[0]).toContain('then core summarized the history: 20094 chars of history text left, increased by 100.0%')
 })
 
 test('the log measures the whole history left: kept rows, stubs, notes and the state note', async ($, on) => {
-  const messages = [user('u'.repeat(1000)), call('t1', 'Bash', {}), result('t1', 'x'.repeat(9000)), done]
-  const { out, seen } = await run($, on, { reply: decide({ cuts: [cut(2, 2, 'n')], state: 's' }), messages })
-  // 1000 of the user, 2 of the empty input, 9000 of the output and 4 of `done`.
-  const before = 10_006
-  const after = 1000 + TEXTS.buildNote({ id: 't1..t1', note: 'n' }).length + TEXTS.buildState('s').length + 4
+  const messages = [user('u'.repeat(1000)), call('t1', 'Bash', {}), result('t1', 'x'.repeat(9000)), call('t2', 'Bash', {}), result('t2', BIG), done]
+  const { out, seen } = await run($, on, { reply: decide({ cuts: [cut(2, 2, 'n')], hide: [3] }), messages })
+  // 1000 of the user, 2 of each empty input, 9000 and 5000 of the outputs and 4 of `done`.
+  const before = 15_008
+  const after = 1000 + TEXTS.buildNote({ id: 't1..t1', note: 'n' }).length + 2 + stubOf(out.messages, 't2').length + TEXTS.buildState('s').length + 4
 
   expect(countChars(out.messages)).toBe(after)
   expect(seen.logs[0]).toContain(`saved ${before - after} chars, ${after} chars of history text left, reduced by ${((100 * (before - after)) / before).toFixed(1)}%`)
