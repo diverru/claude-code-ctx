@@ -75,6 +75,13 @@ notes of its own and hides old large tool outputs.
 - One log line says the outcome (cut, hidden and saved, or the same and handed to core). The line of an edited history
   that stands also says that it was condensed and Claude's own summary was not used; on a
   `precompute` every line goes to the debug log only.
+- That line ends with the characters of history text left and the reduction, `100 * (before - after) / before`. Both count
+  the whole message list as `countChars` does (text, tool inputs, tool outputs; notes, stubs, the state note and core's
+  summary included), so `before` is what `savedChars` counts from. They are UTF-16 code units, not tokens, and say nothing
+  about how full the window is: the system prompt, tool definitions, thinking and images are not in the messages,
+  nor is a queued message whose anchor row stays.
+  After core has summarized, the size is that of the messages core returned, while the saved characters stay the edit's
+  own. A compaction whose edit was not applied logs no size.
 - A fork that gives no answer, a refused reply, `no-valid-cut`, `no-saving` and an error while planning log one line and hand the unchanged
   compaction to core. A reply with no cuts and nothing to hide, and a history with nothing to cut or hide, hand it to core
   unchanged too, each with one line saying which it was. A failure of core itself

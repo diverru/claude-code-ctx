@@ -122,6 +122,14 @@ function describeEdit(plan: Plan): string {
   return plan.droppedCutCount === 0 ? applied : `${applied}, dropped ${plan.droppedCutCount} cuts`
 }
 
+// The size of the whole history `messages` are, next to what it was before the edit.
+function describeRemaining(plan: Plan, messages: readonly SessionMessage[]): string {
+  const charsBefore = countChars(plan.messages) + plan.savedChars
+  const charsAfter = countChars(messages)
+
+  return `${charsAfter} chars of history text left, reduced by ${((100 * (charsBefore - charsAfter)) / charsBefore).toFixed(1)}%`
+}
+
 function toFailure(error: unknown): PlanFailure {
   if (error instanceof PlanFailure) return error
 
@@ -289,13 +297,13 @@ export const register: Register = on => {
       $.ui.log(
         result.skip !== undefined
           ? `core skipped the compaction: ${result.skip}`
-          : `${describeEdit(plan)} (${plan.savedChars} chars shorter), then core summarized the history`,
+          : `${describeEdit(plan)} (${plan.savedChars} chars shorter), then core summarized the history: ${describeRemaining(plan, result.messages)}`,
         logOptions,
       )
 
       return result
     }
-    $.ui.log(`condensed the history, Claude's own summary was not used: ${describeEdit(plan)}, saved ${plan.savedChars} chars`, logOptions)
+    $.ui.log(`condensed the history, Claude's own summary was not used: ${describeEdit(plan)}, saved ${plan.savedChars} chars, ${describeRemaining(plan, plan.messages)}`, logOptions)
     await record('stands')
 
     return { messages: plan.messages }
